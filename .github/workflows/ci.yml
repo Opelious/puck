@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  workflow_call:
+  push:
+    branches:
+      - development
+      - beta
+      - production
+  pull_request:
+    branches:
+      - development
+      - beta
+      - production
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  relay-tests:
+    name: Relay Server Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: server/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run relay test suite
+        run: npm test
+
+  godot-verify:
+    name: Godot 4 Headless Verification
+    runs-on: ubuntu-latest
+    env:
+      GODOT_VERSION: 4.8-stable
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache Godot 4 binary
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/bin/godot
+          key: godot-linux-${{ env.GODOT_VERSION }}
+
+      - name: Install Godot 4 headless binary
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.local/bin /tmp/godot
+          curl -fsSL "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip" -o /tmp/godot/godot.zip
+          unzip -q /tmp/godot/godot.zip -d /tmp/godot
+          mv "/tmp/godot/Godot_v${GODOT_VERSION}_linux.x86_64" ~/.local/bin/godot
+          chmod +x ~/.local/bin/godot
+          rm -rf /tmp/godot
+
+      - name: Import project & run headless physics/UI verification
+        run: |
+          ~/.local/bin/godot --version
+          ~/.local/bin/godot --headless --path game --import --quit
+          ~/.local/bin/godot --headless --path game -s res://scripts/tests/HeadlessVerify.gd

@@ -1,0 +1,56 @@
+name: Promote Release Branch
+
+on:
+  workflow_dispatch:
+    inputs:
+      promotion:
+        description: Choose branch promotion direction
+        required: true
+        default: development-to-beta
+        type: choice
+        options:
+          - development-to-beta
+          - beta-to-production
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  open-promotion-pr:
+    name: Open Release Promotion PR
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Create promotion PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "${{ inputs.promotion }}" = "development-to-beta" ]; then
+            HEAD_BRANCH="development"
+            BASE_BRANCH="beta"
+            TITLE="chore(release): promote development -> beta"
+          else
+            HEAD_BRANCH="beta"
+            BASE_BRANCH="production"
+            TITLE="chore(release): promote beta -> production"
+          fi
+
+          EXISTING=$(gh pr list --base "$BASE_BRANCH" --head "$HEAD_BRANCH" --state open --json url --jq '.[0].url')
+          if [ -n "$EXISTING" ]; then
+            echo "Promotion PR already open: $EXISTING"
+            exit 0
+          fi
+
+          COMMITS=$(git log --oneline "origin/${BASE_BRANCH}..origin/${HEAD_BRANCH}" || true)
+          if [ -z "$COMMITS" ]; then
+            echo "No new commits to promote from ${HEAD_BRANCH} to ${BASE_BRANCH}."
+            exit 0
+          fi
+
+          BODY=$(printf "## Release Promotion: \`%s\` → \`%s\`\n\n### Commits Included\n\`\`\`\n%s\n\`\`\`\n\n### Release Checklist\n- [ ] Relay server tests pass\n- [ ] Godot 4 headless verification passes\n- [ ] Playtested multiplayer room creation & gameplay\n" "$HEAD_BRANCH" "$BASE_BRANCH" "$COMMITS")
+          gh pr create --base "$BASE_BRANCH" --head "$HEAD_BRANCH" --title "$TITLE" --body "$BODY"

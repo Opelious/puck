@@ -1,0 +1,117 @@
+name: Release Pipeline
+
+on:
+  push:
+    branches:
+      - beta
+      - production
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Release channel (beta or production)
+        required: true
+        default: beta
+        type: choice
+        options:
+          - beta
+          - production
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    name: Pre-Release Verification
+    uses: ./.github/workflows/ci.yml
+
+  publish-release:
+    name: Package & Publish GitHub Release
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Determine release channel and tag
+        id: meta
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          DATE_STAMP="$(date -u +%Y.%m.%d)"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+            PRERELEASE="false"
+            CHANNEL="production"
+          elif [[ "${GITHUB_REF_NAME}" == "production" || "${{ inputs.channel }}" == "production" ]]; then
+            TAG="v${DATE_STAMP}-${SHORT_SHA}"
+            PRERELEASE="false"
+            CHANNEL="production"
+          else
+            TAG="beta-${DATE_STAMP}-${SHORT_SHA}"
+            PRERELEASE="true"
+            CHANNEL="beta"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "channel=${CHANNEL}" >> "$GITHUB_OUTPUT"
+
+      - name: Package game and relay bundles
+        run: |
+          mkdir -p dist
+          zip -r -q "dist/puck-pop-godot-${{ steps.meta.outputs.tag }}.zip" game -x "game/.godot/*" "game/exports/*"
+          tar -czf "dist/puck-pop-relay-${{ steps.meta.outputs.tag }}.tar.gz" --exclude="server/node_modules" server
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          FLAGS="--generate-notes"
+          if [ "${{ steps.meta.outputs.prerelease }}" = "true" ]; then
+            FLAGS="$FLAGS --prerelease"
+          fi
+          if gh release view "${{ steps.meta.outputs.tag }}" >/dev/null 2>&1; then
+            gh release upload "${{ steps.meta.outputs.tag }}" dist/* --clobber
+          else
+            gh release create "${{ steps.meta.outputs.tag }}" dist/* \
+              --title "PUCK POP! ${{ steps.meta.outputs.tag }} (${{ steps.meta.outputs.channel }})" \
+              $FLAGS
+          fi
+
+  deploy-relay:
+    name: Deploy Relay to Cloud Run (Optional WIF)
+    needs: verify
+    if: ${{ vars.GCP_PROJECT_ID != '' && secrets.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && secrets.GCP_SERVICE_ACCOUNT != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Setup Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Install production relay dependencies
+        working-directory: server
+        run: npm ci --omit=dev
+
+      - name: Deploy to Cloud Run
+        working-directory: server
+        env:
+          SERVICE_NAME: ${{ github.ref_name == 'beta' && 'puck-pop-relay-beta' || 'puck-pop-relay' }}
+          REGION: ${{ vars.GCP_REGION || 'us-east1' }}
+        run: |
+          gcloud run deploy "${SERVICE_NAME}" \
+            --project="${{ vars.GCP_PROJECT_ID }}" \
+            --source=. \
+            --region="${REGION}" \
+            --allow-unauthenticated \
+            --quiet

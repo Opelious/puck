@@ -1,0 +1,15 @@
+.git/
+.gitignore
+.env*
+test/
+*.test.js
+.venv/
+venv/
+__pycache__/
+*.pyc
+.cache/
+node_modules/.cache/
+coverage/
+*.map
+*.d.ts
+*.tsbuildinfo

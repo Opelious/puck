@@ -1,0 +1,16 @@
+{
+  "name": "puck-pop-relay",
+  "version": "1.0.0",
+  "description": "Lightweight room-code WebSocket relay server for PUCK POP! Godot 4 multiplayer hockey",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "test": "node --test test/relay.test.js"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

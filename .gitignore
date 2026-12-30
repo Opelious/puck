@@ -1,0 +1,15 @@
+# Godot 4 ignores
+game/.godot/
+game/exports/
+*.translation
+*.import
+
+# Node.js server ignores
+server/node_modules/
+server/.env*
+server/npm-debug.log*
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.swp
