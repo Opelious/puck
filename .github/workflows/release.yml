@@ -81,7 +81,7 @@ jobs:
   deploy-relay:
     name: Deploy Relay to Cloud Run (Optional WIF)
     needs: verify
-    if: ${{ vars.GCP_PROJECT_ID != '' && secrets.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && secrets.GCP_SERVICE_ACCOUNT != '' }}
+    if: ${{ vars.GCP_PROJECT_ID != '' && vars.GCP_DEPLOY_ENABLED == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
