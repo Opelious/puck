@@ -191,7 +191,7 @@ func step_stick(
 		var base_rate := 0.92 if not _entered_slap_zone else 0.78
 		# Coasting or planted (not actively skating) lets you load your shot faster!
 		var glide_bonus := 1.0 if actively_skating else (1.42 if not _entered_slap_zone else 1.10)
-		var charge_rate := base_rate * glide_bonus * (1.22 if turbo_active else 1.0)
+		var charge_rate := base_rate * glide_bonus
 		charge_amount += delta * charge_rate * _charge_dir
 		if charge_amount >= 1.0:
 			charge_amount = 1.0
@@ -332,8 +332,6 @@ func _try_shoot_puck(owner_player: CharacterBody3D, puck: PuckController, aim_fo
 	else:
 		speed = 25.5 if is_perfect_slap else lerpf(22.5, 26.8, clampf((power - 0.66) / 0.34, 0.0, 1.0))
 
-	if turbo_active:
-		speed *= 1.18
 	if is_one_timer:
 		speed *= 1.20
 
@@ -419,7 +417,7 @@ func _try_shoot_puck(owner_player: CharacterBody3D, puck: PuckController, aim_fo
 
 		var overpower_lift := 0.0
 		if not is_perfect_slap and power > SLAP_TARGET_MAX:
-			overpower_lift = (power - SLAP_TARGET_MAX) * 16.0 + (0.9 if turbo_active else 0.0)
+			overpower_lift = (power - SLAP_TARGET_MAX) * 16.0
 		elif is_slap_phase and slap_miss_err > 0.0:
 			overpower_lift = randf_range(-0.6, 1.5) * slap_miss_err
 		if is_one_timer and power > 0.72 and not is_perfect_slap:
@@ -429,7 +427,7 @@ func _try_shoot_puck(owner_player: CharacterBody3D, puck: PuckController, aim_fo
 		shot_vel = horiz_dir * launch_speed + Vector3(0.0, vy, 0.0) + owner_player.velocity * 0.14
 
 	var spin := clampf(_blade_vel.dot(horiz_dir.cross(Vector3.UP)) * 0.65, -14.0, 14.0)
-	var is_power: bool = is_slap_phase or (turbo_active and power > 0.42) or is_one_timer
+	var is_power: bool = is_slap_phase or is_one_timer
 	var owner_id := int(owner_player.get("player_id"))
 	var owner_name := str(owner_player.get("display_name"))
 	var owner_team := int(owner_player.get("team"))
@@ -449,7 +447,7 @@ func _try_shoot_puck(owner_player: CharacterBody3D, puck: PuckController, aim_fo
 		SoundSynth.play_sfx_3d("one_timer", blade_pos, 0.5, 1.04, 38.0, 7.5)
 	elif is_perfect_slap:
 		SoundSynth.play_sfx_3d("perfect_slap", blade_pos, 0.5, 1.04, 38.0, 7.5)
-	elif is_slap_phase or (turbo_active and power > 0.38):
+	elif is_slap_phase:
 		SoundSynth.play_sfx_3d("slapshot", blade_pos, 0.0, randf_range(0.94, 1.06), 36.0, 7.0)
 	elif is_lob:
 		SoundSynth.play_sfx_3d("lob_pass", blade_pos, -2.5, randf_range(0.96, 1.10), 28.0, 5.5)

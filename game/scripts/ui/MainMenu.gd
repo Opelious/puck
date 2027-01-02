@@ -91,7 +91,7 @@ func _refresh_controls_hint() -> void:
 		return
 	if GameConfig.using_controller:
 		var fam_tag := GameConfig.get_controller_family_label()
-		_hint_lbl.text = "%s  •  [%s] Select  •  [%s] Back  •  %s: Skate  •  %s: Shoot/Poke  •  %s: Dangle  •  %s: Turbo  •  %s: Guide" % [
+		_hint_lbl.text = "%s  •  [%s] Select  •  [%s] Back  •  %s: Skate  •  %s: Shoot/Poke  •  %s: Dangle  •  %s: Check  •  %s: Guide" % [
 			fam_tag,
 			GameConfig.get_glyph("confirm"),
 			GameConfig.get_glyph("cancel"),
@@ -102,7 +102,7 @@ func _refresh_controls_hint() -> void:
 			GameConfig.get_glyph("help"),
 		]
 	else:
-		_hint_lbl.text = "WASD: Skate  •  LMB: Shoot/Poke  •  RMB: Dangle/Cancel  •  Shift: Turbo/Check  •  H (in-game): Controls Guide"
+		_hint_lbl.text = "WASD: Skate  •  LMB: Shoot/Poke  •  RMB: Dangle/Cancel  •  Shift: Body Check  •  H (in-game): Controls Guide"
 
 
 func _unhandled_input(event: InputEvent) -> void:

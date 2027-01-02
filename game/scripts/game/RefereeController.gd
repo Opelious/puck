@@ -29,13 +29,13 @@ const SIGNAL_NAMES := {
 }
 
 const MAX_REF_SPEED := 8.1 # Slightly slower than skaters (9.4)
-const TURBO_REF_SPEED := 10.1 # Smooth catch-up speed (beats base skaters, below player turbo 11.5)
+const TURBO_REF_SPEED := 10.1 # Stamina-powered hustle catch-up speed (beats base skaters 9.4)
 const REF_SKATE_ACCEL := 14.2 # Steady skating acceleration (no explosive player check/dash jolt)
-const MAX_STAMINA := 3.4 # Longer boost tank than skaters (2.0) for sustained catch-up
-const TURBO_MIN_USE := 0.85 # 25% minimum bar threshold
-const TURBO_DRAIN_RATE := 0.46 # ~7.4s sustained catch-up boost
+const MAX_STAMINA := 3.4 # Longer stamina tank than skaters (2.0) for sustained catch-up hustle
+const TURBO_MIN_USE := 0.85 # 25% minimum bar threshold for ref hustle
+const TURBO_DRAIN_RATE := 0.46 # ~7.4s sustained catch-up hustle
 const TURBO_REGEN_DELAY := 0.55
-const STAMINA_REGEN := 0.24 # Slower recharge (~14s full vs skaters' ~5.5s)
+const STAMINA_REGEN := 0.24 # Slower recharge (~14s full vs skaters' ~4.8s)
 
 var display_name: String = "Referee"
 var team: int = GameConfig.TEAM_REFEREE
@@ -131,6 +131,11 @@ var _whistle_pulse: float = 0.0
 var faceoff_telegraph: float = 0.0 # 0..1 subtle arm raise/twitch right before AI ref drops puck
 var _fakeout_anim: float = 0.0 # 0..1 quick downward dip-and-yank fakeout pump by player ref
 var faceoff_protection_timer: float = 0.0 # Grace window protecting ref from knockdowns during & right after faceoffs!
+var _net_pos: Vector3 = Vector3.ZERO
+var _net_yaw: float = 0.0
+var _net_pitch: float = -0.10
+var _net_vel: Vector3 = Vector3.ZERO
+var _has_net_pose: bool = false
 
 
 func _ready() -> void:
@@ -181,6 +186,13 @@ func _ready() -> void:
 func enable_player_control(local: bool) -> void:
 	is_player_controlled = true
 	is_local_human = local
+	if local:
+		velocity = Vector3.ZERO
+		_faceoff_aligning = false
+		_faceoff_look_ease_timer = 0.0
+		_has_net_pose = false
+		controls_locked = false
+		look_locked = false
 	if camera != null:
 		camera.current = is_local_human
 	if _audio_listener != null and is_local_human and DisplayServer.get_name() != "headless":
@@ -223,15 +235,48 @@ func set_bot_behavior(behavior_id: String) -> void:
 	bot_behavior_id = str(bot_behavior_profile.get("id", "balanced"))
 
 
-func configure_ref_role(idx: int, is_two_ref: bool, partner: Node3D = null, peer_id: int = -1) -> void:
+func configure_ref_role(idx: int, is_two_ref: bool, partner: Node3D = null, peer_id: int = -1, player_name: String = "") -> void:
 	ref_index = idx
 	two_ref_mode = is_two_ref
 	partner_ref = partner
 	ref_peer_id = peer_id
 	_patrol_side = 1.0 if idx == 0 else -1.0
-	display_name = ("Referee %d" % (idx + 1)) if is_two_ref else "Referee"
-	if _name_label != null:
-		_name_label.text = ("REF %d" % (idx + 1)) if is_two_ref else "REF"
+	var clean_name := player_name.strip_edges()
+	if peer_id > 0 and not clean_name.is_empty():
+		display_name = clean_name
+		if _name_label != null:
+			_name_label.text = ("[REF %d] %s" % [idx + 1, clean_name]) if is_two_ref else ("[REF] %s" % clean_name)
+	else:
+		display_name = ("Referee %d" % (idx + 1)) if is_two_ref else "Referee"
+		if _name_label != null:
+			_name_label.text = ("REF %d" % (idx + 1)) if is_two_ref else "REF"
+
+
+func serialize_ref_state() -> Dictionary:
+	return {
+		"x": snappedf(global_position.x, 0.02),
+		"y": snappedf(global_position.y, 0.02),
+		"z": snappedf(global_position.z, 0.02),
+		"yw": snappedf(look_yaw, 0.01),
+		"pt": snappedf(look_pitch, 0.01),
+		"vx": snappedf(velocity.x, 0.05),
+		"vz": snappedf(velocity.z, 0.05),
+		"sg": active_signal,
+	}
+
+
+func apply_network_pose(pos: Vector3, yaw: float, pitch: float, vel: Vector3, sig: int = -1) -> void:
+	_net_pos = pos
+	_net_yaw = yaw
+	_net_pitch = pitch
+	_net_vel = vel
+	_has_net_pose = true
+	if sig >= 0 and sig != active_signal:
+		if sig == RefSignal.NONE:
+			active_signal = RefSignal.NONE
+			_signal_timer = 0.0
+		else:
+			trigger_hand_signal(sig, 2.2)
 
 
 func prepare_partner_faceoff_watch(spot: Vector3) -> void:
@@ -1002,7 +1047,29 @@ func step_referee(delta: float, puck: PuckController, all_skaters: Array) -> voi
 		velocity.x = hv.x
 		velocity.z = hv.z
 	elif is_player_controlled:
-		_step_player_ref_skating(delta)
+		if is_local_human:
+			_step_player_ref_skating(delta)
+		else:
+			# Remote human referee: never poll local keyboard/mouse! Interpolate from their network pose.
+			if _has_net_pose:
+				global_position = global_position.lerp(_net_pos, clampf(delta * 18.0, 0.0, 1.0))
+				look_yaw = lerp_angle(look_yaw, _net_yaw, clampf(delta * 18.0, 0.0, 1.0))
+				look_pitch = lerpf(look_pitch, _net_pitch, clampf(delta * 18.0, 0.0, 1.0))
+				rotation.y = look_yaw
+				velocity = _net_vel
+			_animate_ref(delta)
+			_update_ref_skate_audio(delta)
+			return
+	elif not NetworkManager.is_host and _has_net_pose:
+		# Non-host client viewing an AI referee: interpolate from host snapshot
+		global_position = global_position.lerp(_net_pos, clampf(delta * 16.0, 0.0, 1.0))
+		look_yaw = lerp_angle(look_yaw, _net_yaw, clampf(delta * 16.0, 0.0, 1.0))
+		look_pitch = lerpf(look_pitch, _net_pitch, clampf(delta * 16.0, 0.0, 1.0))
+		rotation.y = look_yaw
+		velocity = _net_vel
+		_animate_ref(delta)
+		_update_ref_skate_audio(delta)
+		return
 	else:
 		match state:
 			RefState.FACEOFF_PREP:

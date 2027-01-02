@@ -619,10 +619,11 @@ func select_help_tab(role: String) -> void:
 			+ "• Charged Shot & One-Timers: Hold %s (charge faster when gliding/standing!)\n" % g_shoot \
 			+ "• Cancel Charged Shot / Free-Stick Dangle: %s\n" % g_dangle \
 			+ "• Poke Check: Quick-tap %s (without puck) or %s (watch feet to avoid Tripping!)\n" % [g_shoot, g_poke] \
-			+ "• Aim High / Elevate Shot: Hold %s  |  Turbo & Body Check: %s\n" % [g_high, g_dash] \
+			+ "• Aim High / Elevate Shot: Hold %s  |  Body Check: %s\n" % [g_high, g_dash] \
+			+ "• Stamina Dial (Bottom-Right): Checks, shots & pokes spend Stamina (Drop Passes are free!)\n" \
 			+ "• Drop Pass: %s  |  Call for Pass: %s  |  Camera: %s\n" % [g_drop_p, g_pass, g_cam] \
 			+ "• Faceoff RPS (Watch the Ref's Hand!): %s = Draw Back  |  %s = Quick Win  |  %s = Tie-Up\n" % [g_fo_draw, g_fo_quick, g_fo_tie] \
-			+ "• OpenXR VR: Left Stick Skate | Right Stick Snap-Turn | 2-Hand Swing or Trigger Shoot | Grip Turbo"
+			+ "• OpenXR VR: Left Stick Skate | Right Stick Snap-Turn | 2-Hand Swing or Trigger Shoot | Grip Check"
 
 
 func build_game_over_overlay() -> void:

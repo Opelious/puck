@@ -357,7 +357,7 @@ func compute_inputs(delta: float, skater: PlayerController, puck: PuckController
 		var d_slot := Vector2(skater.faceoff_setup_target.x - skater.global_position.x, skater.faceoff_setup_target.z - skater.global_position.z).length()
 		var setup_throttle := 0.92 if d_slot > 5.0 else 0.78
 		_steer_toward(delta, skater, skater.faceoff_setup_target, skater.faceoff_setup_look, setup_throttle, all_skaters, not skater.is_goalie, true)
-		skater.input_turbo = (not skater.is_goalie) and d_slot > 10.5 and skater.stamina >= PlayerController.TURBO_MIN_USE + 0.35
+		skater.input_turbo = false
 		skater.input_charging = false
 		skater.input_release_shot = false
 		skater.input_dash = false
@@ -603,7 +603,7 @@ func _run_goal_celebration_ai(delta: float, skater: PlayerController, all_skater
 		var d_s := to_s.length()
 		if d_s > 2.25:
 			_steer_toward(delta, skater, scorer_p, scorer_p, 0.95, all_skaters, true, true)
-			skater.input_turbo = d_s > 6.5 and skater.stamina >= PlayerController.TURBO_MIN_USE
+			skater.input_turbo = false
 		else:
 			# Close enough to huddle & fist bump — slow down and face the scorer!
 			skater.input_move = Vector2.ZERO
@@ -762,9 +762,7 @@ func _run_skater_ai(delta: float, skater: PlayerController, puck: PuckController
 		am_closest = false
 
 	if has_puck:
-		# Snipers & Aggressive rushers use Turbo on clean breakaways!
-		var breakaway_boost := (turbo_willingness >= 1.25 and nearest_opp_dist > 5.5 and (skater.global_position.z * attack_sign) > -4.0 and skater.stamina >= PlayerController.TURBO_MIN_USE + 0.35)
-		skater.input_turbo = breakaway_boost and not skater.input_charging
+		skater.input_turbo = false
 
 		# 1. Immediately honor a human teammate calling for a pass!
 		if _pass_request_target != null and is_instance_valid(_pass_request_target) and _pass_request_target.team == skater.team:
@@ -808,7 +806,8 @@ func _run_skater_ai(delta: float, skater: PlayerController, puck: PuckController
 		skater.input_stick_offset = Vector2(dangle_x, 0.12)
 
 		var effective_shoot_range := 22.0 * skill * shoot_range_mult
-		if dist_to_net < effective_shoot_range and facing_net:
+		var can_afford_shot := skater.stamina >= PlayerController.SHOT_MIN_STAMINA or skater.input_charging
+		if dist_to_net < effective_shoot_range and facing_net and can_afford_shot:
 			if not skater.input_charging:
 				var high_prob := clampf(aim_high_chance + (0.20 if dist_to_net < 14.5 else 0.08), 0.25, 0.94)
 				skater.input_aim_high = randf() < high_prob
@@ -826,6 +825,10 @@ func _run_skater_ai(delta: float, skater: PlayerController, puck: PuckController
 				skater.input_release_shot = true
 				_shot_charge_timer = 0.0
 		else:
+			if not can_afford_shot and pressured and _pass_cooldown <= 0.0:
+				# Low on stamina under pressure -> dish a free Drop Pass!
+				skater.input_drop_pass = true
+				_pass_cooldown = 1.2
 			skater.input_charging = false
 			_shot_charge_timer = 0.0
 	elif am_closest:
@@ -862,17 +865,14 @@ func _run_skater_ai(delta: float, skater: PlayerController, puck: PuckController
 		skater.input_charging = false
 		_shot_charge_timer = 0.0
 
-		# Poke check if opponent is carrying right in front!
-		if dist_to_puck < 2.15 and puck.last_touch_team != skater.team and puck.last_touch_team >= 0:
+		# Poke check if opponent is carrying right in front (requires POKE_COST stamina!)
+		if dist_to_puck < 2.15 and puck.last_touch_team != skater.team and puck.last_touch_team >= 0 and skater.stamina >= PlayerController.POKE_COST:
 			_decision_timer += delta
 			if _decision_timer > poke_interval:
 				_decision_timer = 0.0
 				skater.input_poke = true
 
-		# Turbo usage on loose puck races / forecheck pursuit scaled by archetype!
-		var turbo_min_dist := 4.5 if turbo_willingness >= 1.3 else 7.5
-		var wants_turbo := turbo_willingness >= 0.45 and dist_to_puck > turbo_min_dist and dist_to_puck < 20.0 and skater.stamina >= PlayerController.TURBO_MIN_USE + 0.25 and (skill >= 1.0 or turbo_willingness >= 1.35)
-		skater.input_turbo = wants_turbo
+		skater.input_turbo = false
 	else:
 		skater.input_turbo = false
 		# Support / Defender positioning — Aggressive bots & Defensive slot guardians clear opposing skaters!

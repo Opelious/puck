@@ -486,10 +486,10 @@ func refresh() -> void:
 		"moving": "WHEN MOVING",
 		"turning": "WHEN TURNING",
 		"moving_and_turning": "MOVING & TURNING",
-		"turbo_turn": "TURBO, CHECKS & TURNING",
+		"turbo_turn": "CHECKS & TURNING",
 		"always": "ALWAYS ON",
 	}
-	_vig_mode_btn.text = "Comfort Vignette: %s" % str(v_names.get(GameConfig.vr_vignette_mode, "TURBO & TURNING"))
+	_vig_mode_btn.text = "Comfort Vignette: %s" % str(v_names.get(GameConfig.vr_vignette_mode, "CHECKS & TURNING"))
 	UIStyle.style_button(_vig_mode_btn, Color(0.54, 0.44, 0.92) if GameConfig.vr_vignette_mode != "off" else Color(0.64, 0.70, 0.78), Color.WHITE, 12)
 
 	var fl := clampi(GameConfig.vr_foveated_rendering, 0, 3)

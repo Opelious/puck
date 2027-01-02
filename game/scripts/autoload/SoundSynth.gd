@@ -63,6 +63,7 @@ const SFX_COOLDOWNS_MS := {
 	"stick_clatter": 230,
 	"brake": 220,
 	"dash": 160,
+	"stamina_low": 260,
 	"turbo_channel": 180,
 	"skate_stride": 110,
 	"post_ding": 150,
@@ -399,6 +400,9 @@ func _build_all_sfx() -> void:
 	_register_variants("dash", [
 		_gen_air_swish(0.15, 240.0, 660.0, 0.34),
 		_gen_air_swish(0.14, 270.0, 720.0, 0.32),
+	])
+	_register_variants("stamina_low", [
+		_gen_air_swish(0.11, 220.0, 125.0, 0.24),
 	])
 	_register_variants("turbo_channel", [
 		_gen_turbo_shimmer(0.14, 340.0, 820.0, 0.26),

@@ -820,7 +820,7 @@ class SkillDemoCanvas extends Control:
 				draw_circle(p + Vector2(14 + i * 3, -10 + i * 4), 3.0, Color.WHITE)
 			_draw_badge(Vector2(w * 0.5, 22.0), "SNAP OPPOSITE DIRECTION -> HOCKEY STOP SNOW SPRAY!", Color(0.32, 0.96, 1.0), font)
 		else:
-			var msg := "HOLD [SHIFT] ABOVE 25% — GREEN READY / YELLOW RECHARGE" if demo_type == "turbo_dial" else "CARVE & REVERSE TO DIG EDGES INTO THE ICE"
+			var msg := "ACTIONS SPEND STAMINA — GREEN FULL / YELLOW RECHARGE" if demo_type == "turbo_dial" else "CARVE & REVERSE TO DIG EDGES INTO THE ICE"
 			_draw_badge(Vector2(w * 0.5, 22.0), msg, Color(0.32, 0.96, 0.72), font)
 
 	func _draw_demo_skater_play(w: float, h: float, t: float, font: Font) -> void:

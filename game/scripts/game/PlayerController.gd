@@ -7,6 +7,7 @@ signal puck_covered(goalie: PlayerController, world_pos: Vector3)
 signal goalie_save_made(goalie: PlayerController)
 signal call_for_pass(requester: PlayerController)
 signal celebration_triggered(skater: PlayerController, celly_type: int)
+signal stamina_action_denied(action_name: String)
 
 enum CellyType {
 	NONE = 0,
@@ -29,7 +30,6 @@ const CELLY_NAMES := {
 }
 
 const MAX_SKATE_SPEED := 9.4
-const TURBO_SKATE_SPEED := 11.5
 const GOALIE_SPEED := 6.8
 const SKATE_ACCEL := 17.5
 const ICE_GLIDE_DRAG := 1.45
@@ -37,11 +37,15 @@ const BRAKE_DECEL := 18.5
 const DASH_SPEED := 11.6
 const DASH_DURATION := 0.22
 const MAX_STAMINA := 2.0
-const TURBO_MIN_USE := 0.50 # 0.25 of the bar required to activate any turbo
-const CHECK_COST := 1.0
-const TURBO_DRAIN_RATE := 0.55
-const TURBO_REGEN_DELAY := 0.35
-const STAMINA_REGEN := 0.36
+const STAMINA_LOW_THRESHOLD := 0.50 # 25% bar: goalie exhaustion & low-stamina warning band
+const CHECK_COST := 0.90
+const POKE_COST := 0.35
+const SHOT_MIN_STAMINA := 0.30
+const SHOT_LOB_COST := 0.30
+const SHOT_WRIST_MAX_COST := 0.55
+const SHOT_SLAP_COST := 0.70
+const STAMINA_REGEN_DELAY := 0.40
+const STAMINA_REGEN := 0.42
 const GOALIE_DIVE_COST := 0.58
 const GOALIE_COVER_COST := 0.22
 const GOALIE_MOVE_DRAIN := 0.14
@@ -74,12 +78,11 @@ var _skate_stream_mode: int = -1 # 0 = normal glide, 1 = opponent approach
 var _stride_accum: float = 0.0
 
 var stamina: float = MAX_STAMINA
-var team_turbo_regen_mult: float = 1.0 # Driven behind-the-scenes by team sustained pressure (1.0..1.35x, relieved after a goal!)
+var team_stamina_regen_mult: float = 1.0 # Driven behind-the-scenes by team sustained pressure (1.0..1.35x, relieved after a goal!)
 var opp_pressure_level: float = 0.0 # Opponent sustained pressure (makes defending goalie work slightly harder)
 var dash_timer: float = 0.0
-var turbo_active: bool = false
-var _shot_turbo_boosted: bool = false
-var _turbo_regen_cd: float = 0.0
+var turbo_active: bool = false # Legacy compat (always false for skaters/goalies; only refs hustle)
+var _stamina_regen_cd: float = 0.0
 var stun_timer: float = 0.0
 var knockdown_timer: float = 0.0
 var over_boards_phase: int = 0 # 0 = on ice, 1 = launched over boards, 2 = automatically climbing back in
@@ -294,14 +297,34 @@ func configure(p_id: int, p_name: String, p_team: int, p_color_idx: int, local: 
 
 
 func is_goalie_exhausted() -> bool:
-	return is_goalie and stamina < TURBO_MIN_USE
+	return is_goalie and stamina < STAMINA_LOW_THRESHOLD
 
 
 func get_goalie_freshness() -> float:
 	# 1.0 when fresh (>= 25% stamina), scales smoothly down to 0.0 when empty
 	if not is_goalie:
 		return 1.0
-	return clampf(stamina / TURBO_MIN_USE, 0.0, 1.0)
+	return clampf(stamina / STAMINA_LOW_THRESHOLD, 0.0, 1.0)
+
+
+func get_stamina_ratio() -> float:
+	return clampf(stamina / MAX_STAMINA, 0.0, 1.0)
+
+
+func _compute_shot_stamina_cost(power: float, is_slap_phase: bool) -> float:
+	if is_slap_phase or power >= StickController.SLAP_ZONE_START:
+		return SHOT_SLAP_COST
+	if power < StickController.LOB_MAX:
+		return SHOT_LOB_COST
+	var t := clampf((power - StickController.LOB_MAX) / (StickController.SLAP_ZONE_START - StickController.LOB_MAX), 0.0, 1.0)
+	return lerpf(SHOT_LOB_COST, SHOT_WRIST_MAX_COST, t)
+
+
+func _notify_stamina_denied(action_name: String) -> void:
+	stamina_action_denied.emit(action_name)
+	if is_local_human:
+		SoundSynth.play_sfx("stamina_low", -4.0)
+		GameConfig.rumble(0.14, 0.08, 0.08)
 
 
 func on_goalie_save_impact(impact_speed: float, power_shot: bool = false) -> void:
@@ -309,7 +332,7 @@ func on_goalie_save_impact(impact_speed: float, power_shot: bool = false) -> voi
 		return
 	var cost := clampf(0.16 + impact_speed * 0.010 + (0.14 if power_shot else 0.0), 0.18, 0.42)
 	stamina = maxf(0.0, stamina - cost)
-	_turbo_regen_cd = maxf(_turbo_regen_cd, GOALIE_REGEN_DELAY)
+	_stamina_regen_cd = maxf(_stamina_regen_cd, GOALIE_REGEN_DELAY)
 	goalie_save_made.emit(self)
 
 
@@ -322,8 +345,7 @@ func set_spawn(pos: Vector3, yaw: float) -> void:
 	stamina = MAX_STAMINA
 	dash_timer = 0.0
 	turbo_active = false
-	_shot_turbo_boosted = false
-	_turbo_regen_cd = 0.0
+	_stamina_regen_cd = 0.0
 	stun_timer = 0.0
 	knockdown_timer = 0.0
 	over_boards_phase = 0
@@ -535,7 +557,7 @@ func poll_local_input(delta: float, puck: PuckController = null, all_skaters: Ar
 		input_drop_pass = false
 		input_goalie_dive = false
 		input_cover_puck = false
-		input_turbo = (not is_goalie) and Input.is_action_pressed("dash") and (turbo_active or stamina >= TURBO_MIN_USE)
+		input_turbo = false
 		return
 
 	var can_shoot := has_shot_possession(puck, all_skaters)
@@ -577,6 +599,7 @@ func poll_local_input(delta: float, puck: PuckController = null, all_skaters: Ar
 		_charge_cancelled_held = false
 
 	var poke_via_shoot := false
+	var has_shot_stamina := is_goalie or stamina >= SHOT_MIN_STAMINA
 
 	if _was_charging:
 		if cancel_charge_pressed:
@@ -584,7 +607,6 @@ func poll_local_input(delta: float, puck: PuckController = null, all_skaters: Ar
 			input_charging = false
 			input_release_shot = false
 			_was_charging = false
-			_shot_turbo_boosted = false
 			_charge_cancelled_held = true
 			if stick != null:
 				stick.cancel_charge()
@@ -606,19 +628,29 @@ func poll_local_input(delta: float, puck: PuckController = null, all_skaters: Ar
 			_charge_cancelled_held = true
 			input_charging = false
 		elif can_shoot:
-			# Puck arrived during hold -> immediately begin charging!
+			# Puck arrived during hold -> immediately begin charging if enough stamina!
 			_shoot_pending_poke = false
 			_shoot_hold_timer = 0.0
-			input_charging = true
-			_was_charging = true
+			if has_shot_stamina:
+				input_charging = true
+				_was_charging = true
+			else:
+				input_charging = false
+				_charge_cancelled_held = true
+				_notify_stamina_denied("shot")
 		elif shoot_held:
 			_shoot_hold_timer += delta
 			if _shoot_hold_timer >= SHOOT_HOLD_CHARGE_DELAY:
 				# Holding LMB without the puck winds up a charged shot for one-timers!
 				_shoot_pending_poke = false
 				_shoot_hold_timer = 0.0
-				input_charging = true
-				_was_charging = true
+				if has_shot_stamina:
+					input_charging = true
+					_was_charging = true
+				else:
+					input_charging = false
+					_charge_cancelled_held = true
+					_notify_stamina_denied("shot")
 			else:
 				input_charging = false
 		else:
@@ -631,9 +663,14 @@ func poll_local_input(delta: float, puck: PuckController = null, all_skaters: Ar
 		input_release_shot = false
 		if shoot_just_pressed:
 			if can_shoot:
-				input_charging = true
-				_was_charging = true
-				_charge_cancelled_held = false
+				if has_shot_stamina:
+					input_charging = true
+					_was_charging = true
+					_charge_cancelled_held = false
+				else:
+					input_charging = false
+					_charge_cancelled_held = true
+					_notify_stamina_denied("shot")
 			else:
 				# Wait briefly: quick tap pokes, holding winds up a charged shot for one-timers!
 				_shoot_pending_poke = true
@@ -641,13 +678,18 @@ func poll_local_input(delta: float, puck: PuckController = null, all_skaters: Ar
 				_charge_cancelled_held = false
 				input_charging = false
 		elif shoot_held and can_shoot and not _poke_from_shoot_held and not _charge_cancelled_held:
-			input_charging = true
-			_was_charging = true
+			if has_shot_stamina:
+				input_charging = true
+				_was_charging = true
+			else:
+				input_charging = false
+				_charge_cancelled_held = true
+				_notify_stamina_denied("shot")
 		else:
 			input_charging = false
 
 	input_dash = Input.is_action_just_pressed("dash")
-	input_turbo = Input.is_action_pressed("dash")
+	input_turbo = false
 	input_poke = Input.is_action_just_pressed("poke_check") or poke_via_shoot
 
 	# Goalie-specific moves: directional crease dive/jump (Space/E when not charging) & Cover Puck (F/Q near puck)
@@ -715,8 +757,8 @@ func step_simulation(delta: float, puck: PuckController, all_skaters: Array) -> 
 		dash_timer = maxf(0.0, dash_timer - delta)
 	if _brake_boost_timer > 0.0:
 		_brake_boost_timer = maxf(0.0, _brake_boost_timer - delta)
-	if _turbo_regen_cd > 0.0:
-		_turbo_regen_cd = maxf(0.0, _turbo_regen_cd - delta)
+	if _stamina_regen_cd > 0.0:
+		_stamina_regen_cd = maxf(0.0, _stamina_regen_cd - delta)
 	if _celly_cd > 0.0:
 		_celly_cd = maxf(0.0, _celly_cd - delta)
 	if live_warning_timer > 0.0:
@@ -834,64 +876,45 @@ func step_simulation(delta: float, puck: PuckController, all_skaters: Array) -> 
 	if wish_dir.length() > 1.0:
 		wish_dir = wish_dir.normalized()
 
-	# Single press -> Body Check lunge ONLY for skaters (goalies use stamina for crease moves, not turbo/checks!)
+	# Body Check lunge for skaters (requires CHECK_COST stamina; no sprint/shot-turbo!)
 	var fired_check := false
 	if not is_goalie and input_dash and stun_timer <= 0.0 and not controls_locked:
-		if input_charging:
-			if not _shot_turbo_boosted and stamina >= TURBO_MIN_USE:
-				stamina = maxf(0.0, stamina - TURBO_MIN_USE)
-				_shot_turbo_boosted = true
-				_turbo_regen_cd = TURBO_REGEN_DELAY
-				SoundSynth.play_sfx_3d("turbo_channel", global_position, -3.5, 1.05, 18.0, 4.5)
+		if not input_charging and faceoff_check_grace_timer <= 0.0:
+			if stamina >= CHECK_COST:
+				stamina = maxf(0.0, stamina - CHECK_COST)
+				dash_timer = DASH_DURATION
+				_stamina_regen_cd = STAMINA_REGEN_DELAY
+				fired_check = true
+				if avatar != null:
+					avatar.trigger_squash(Vector3(0.76, 1.28, 1.22))
+				SoundSynth.play_sfx_3d("dash", global_position, -3.0, randf_range(0.94, 1.08), 24.0, 5.0)
 				if is_local_human:
-					GameConfig.rumble(0.22, 0.20, 0.10)
-		elif faceoff_check_grace_timer <= 0.0 and stamina >= CHECK_COST:
-			stamina = maxf(0.0, stamina - CHECK_COST)
-			dash_timer = DASH_DURATION
-			_turbo_regen_cd = TURBO_REGEN_DELAY
-			fired_check = true
-			if avatar != null:
-				avatar.trigger_squash(Vector3(0.76, 1.28, 1.22))
-			SoundSynth.play_sfx_3d("dash", global_position, -3.0, randf_range(0.94, 1.08), 24.0, 5.0)
-			if is_local_human:
-				GameConfig.rumble(0.25, 0.15, 0.12)
+					GameConfig.rumble(0.25, 0.15, 0.12)
+			else:
+				_notify_stamina_denied("check")
 
 	var horiz_vel := Vector3(velocity.x, 0.0, velocity.z)
 	var goalie_fresh := get_goalie_freshness()
+	turbo_active = false
 	if is_goalie:
-		# Goalies do NOT get a turbo speed boost — this meter is purely their Stamina bar!
-		turbo_active = false
-		_shot_turbo_boosted = false
 		var pushing_crease := wish_dir.length() > 0.22 and stun_timer <= 0.0 and not controls_locked
 		if pushing_crease and horiz_vel.length() > 1.8:
 			stamina = maxf(0.0, stamina - GOALIE_MOVE_DRAIN * delta)
-			_turbo_regen_cd = maxf(_turbo_regen_cd, 0.45)
-		elif _turbo_regen_cd <= 0.0:
+			_stamina_regen_cd = maxf(_stamina_regen_cd, 0.45)
+		elif _stamina_regen_cd <= 0.0:
 			# Under continued offensive pressure (puck in defensive zone), stamina recovers even slower!
 			var under_pressure := false
 			var own_goal_z := -GameConfig.GOAL_LINE_Z if team == GameConfig.TEAM_BLUE else GameConfig.GOAL_LINE_Z
 			if puck != null and is_instance_valid(puck) and absf(puck.global_position.z - own_goal_z) < 15.0:
 				under_pressure = true
-			var regen_rate := GOALIE_STAMINA_REGEN * (0.55 if under_pressure else 1.0) * lerpf(1.0, 0.85, clampf(opp_pressure_level, 0.0, 1.0)) * minf(team_turbo_regen_mult, 1.15)
+			var regen_rate := GOALIE_STAMINA_REGEN * (0.55 if under_pressure else 1.0) * lerpf(1.0, 0.85, clampf(opp_pressure_level, 0.0, 1.0)) * minf(team_stamina_regen_mult, 1.15)
 			stamina = minf(MAX_STAMINA, stamina + regen_rate * delta)
 	else:
-		# Holding Turbo -> requires at least 25% of the bar (TURBO_MIN_USE) to start; continues until depleted
-		var has_usable_turbo := (stamina > 0.0) if (turbo_active or dash_timer > 0.0 or _shot_turbo_boosted) else (stamina >= TURBO_MIN_USE)
-		var can_turbo := input_turbo and stun_timer <= 0.0 and not controls_locked and has_usable_turbo
-		if can_turbo:
-			turbo_active = true
-			_turbo_regen_cd = TURBO_REGEN_DELAY
-			# Drain remaining bar smoothly once initial check lunge finishes (or immediately while charging/holding without check)
-			if dash_timer <= 0.0:
-				stamina = maxf(0.0, stamina - TURBO_DRAIN_RATE * delta)
-				if stamina <= 0.0:
-					turbo_active = false
-		else:
-			turbo_active = false
-			if _turbo_regen_cd <= 0.0:
-				stamina = minf(MAX_STAMINA, stamina + STAMINA_REGEN * team_turbo_regen_mult * delta)
+		# Skater Stamina regenerates smoothly after the brief post-action delay!
+		if _stamina_regen_cd <= 0.0 and dash_timer <= 0.0:
+			stamina = minf(MAX_STAMINA, stamina + STAMINA_REGEN * team_stamina_regen_mult * delta)
 
-	var max_spd := GOALIE_SPEED if is_goalie else (TURBO_SKATE_SPEED if turbo_active else MAX_SKATE_SPEED)
+	var max_spd := GOALIE_SPEED if is_goalie else MAX_SKATE_SPEED
 	var goalie_tired := is_goalie_exhausted()
 
 	var is_stopping := false
@@ -936,11 +959,11 @@ func step_simulation(delta: float, puck: PuckController, all_skaters: Array) -> 
 				_brake_boost_timer = 0.42
 				if is_goalie:
 					stamina = maxf(0.0, stamina - 0.08)
-					_turbo_regen_cd = maxf(_turbo_regen_cd, 0.65)
+					_stamina_regen_cd = maxf(_stamina_regen_cd, 0.65)
 				if is_local_human:
 					GameConfig.rumble(0.18, 0.12, 0.14)
 		elif wish_mag > 0.05:
-			var accel := SKATE_ACCEL * (1.42 if _brake_boost_timer > 0.0 else 1.0) * (1.18 if turbo_active else 1.0)
+			var accel := SKATE_ACCEL * (1.42 if _brake_boost_timer > 0.0 else 1.0)
 			horiz_vel += wish_dir * accel * delta
 			if dash_timer <= 0.0 and horiz_vel.length() > max_spd:
 				horiz_vel = horiz_vel.lerp(horiz_vel.normalized() * max_spd, clampf(delta * 6.5, 0.0, 1.0))
@@ -964,7 +987,7 @@ func step_simulation(delta: float, puck: PuckController, all_skaters: Array) -> 
 			_goalie_dive_windup -= delta
 			if _goalie_dive_windup <= 0.0:
 				stamina = maxf(0.0, stamina - GOALIE_DIVE_COST)
-				_turbo_regen_cd = GOALIE_REGEN_DELAY
+				_stamina_regen_cd = GOALIE_REGEN_DELAY
 				goalie_dive_timer = 0.36
 				_goalie_dive_was_laboured = true
 				_goalie_dive_cd = 1.65
@@ -988,7 +1011,7 @@ func step_simulation(delta: float, puck: PuckController, all_skaters: Array) -> 
 				avatar.trigger_squash(Vector3(1.18, 0.80, 1.18))
 		else:
 			stamina = maxf(0.0, stamina - GOALIE_DIVE_COST)
-			_turbo_regen_cd = GOALIE_REGEN_DELAY
+			_stamina_regen_cd = GOALIE_REGEN_DELAY
 			goalie_dive_timer = 0.36
 			_goalie_dive_was_laboured = false
 			_goalie_dive_cd = 0.85
@@ -1012,7 +1035,7 @@ func step_simulation(delta: float, puck: PuckController, all_skaters: Array) -> 
 				var dp := Vector2(puck.global_position.x - global_position.x, puck.global_position.z - global_position.z).length()
 				if dp <= 2.35 and puck.global_position.y < 1.25:
 					stamina = maxf(0.0, stamina - GOALIE_COVER_COST)
-					_turbo_regen_cd = GOALIE_REGEN_DELAY
+					_stamina_regen_cd = GOALIE_REGEN_DELAY
 					_cover_cd = 1.95
 					if avatar != null:
 						avatar.trigger_squash(Vector3(1.42, 0.56, 1.42))
@@ -1026,7 +1049,7 @@ func step_simulation(delta: float, puck: PuckController, all_skaters: Array) -> 
 					avatar.trigger_squash(Vector3(1.18, 0.80, 1.18))
 			else:
 				stamina = maxf(0.0, stamina - GOALIE_COVER_COST)
-				_turbo_regen_cd = GOALIE_REGEN_DELAY
+				_stamina_regen_cd = GOALIE_REGEN_DELAY
 				_cover_cd = 1.20
 				if avatar != null:
 					avatar.trigger_squash(Vector3(1.34, 0.62, 1.34))
@@ -1043,19 +1066,46 @@ func step_simulation(delta: float, puck: PuckController, all_skaters: Array) -> 
 	var pre_slide_vel := velocity
 	move_and_slide()
 
-	# Body-check collision detection (during Check lunge OR full-speed Turbo collision; suppressed during post-faceoff grace!)
-	if not in_stoppage_setup and faceoff_check_grace_timer <= 0.0 and (dash_timer > 0.0 or (turbo_active and Vector2(pre_slide_vel.x, pre_slide_vel.z).length() > 10.2)):
+	# Body-check collision detection (during Check lunge; suppressed during post-faceoff grace!)
+	if not in_stoppage_setup and faceoff_check_grace_timer <= 0.0 and dash_timer > 0.0:
 		_check_body_checks(all_skaters, puck, pre_slide_vel)
 
-	# Step 3D Hockey Stick & Puck interaction (holding/pressing Turbo boosts shot charge & shot power!)
+	# Step 3D Hockey Stick & Puck interaction (Drop Passes are always free; Shots & Pokes consume Stamina!)
 	var aim_fwd := -global_transform.basis.z
 	if not in_stoppage_setup and input_drop_pass and stick != null and not controls_locked and stun_timer <= 0.0:
 		if stick.try_drop_pass(self, puck, aim_fwd, all_skaters):
 			input_charging = false
 			input_release_shot = false
 			_was_charging = false
-			_shot_turbo_boosted = false
-	var shot_turbo_on := turbo_active or dash_timer > 0.0 or _shot_turbo_boosted
+
+	var allow_charging := input_charging
+	var allow_release_shot := input_release_shot
+	var allow_poke := input_poke and faceoff_check_grace_timer <= 0.0 and not controls_locked and stun_timer <= 0.0
+	if not is_goalie and stick != null:
+		# Gate authoritative shot start/release on SHOT_MIN_STAMINA and deduct scaled shot stamina on release
+		if allow_charging and not stick.is_charging and stamina < SHOT_MIN_STAMINA:
+			allow_charging = false
+			input_charging = false
+			_was_charging = false
+		if allow_release_shot:
+			if stick.is_charging or stamina >= SHOT_MIN_STAMINA:
+				var rel_power := maxf(stick.charge_amount, 0.14)
+				var rel_slap := stick._entered_slap_zone or rel_power >= StickController.SLAP_ZONE_START
+				var shot_cost := _compute_shot_stamina_cost(rel_power, rel_slap)
+				stamina = maxf(0.0, stamina - shot_cost)
+				_stamina_regen_cd = STAMINA_REGEN_DELAY
+			else:
+				allow_release_shot = false
+				_notify_stamina_denied("shot")
+		# Gate Poke Check on POKE_COST stamina
+		if allow_poke and stick._poke_cooldown <= 0.0:
+			if stamina >= POKE_COST:
+				stamina = maxf(0.0, stamina - POKE_COST)
+				_stamina_regen_cd = STAMINA_REGEN_DELAY
+			else:
+				allow_poke = false
+				_notify_stamina_denied("poke")
+
 	var actively_skating := wish_dir.length() > 0.1
 	if stick != null:
 		stick.step_stick(
@@ -1065,12 +1115,12 @@ func step_simulation(delta: float, puck: PuckController, all_skaters: Array) -> 
 			input_stick_offset,
 			input_aim_high,
 			look_pitch,
-			input_charging,
-			input_release_shot,
-			input_poke and faceoff_check_grace_timer <= 0.0,
+			allow_charging,
+			allow_release_shot,
+			allow_poke,
 			aim_fwd,
 			not in_stoppage_setup,
-			shot_turbo_on,
+			false,
 			actively_skating,
 			all_skaters
 		)
@@ -1089,13 +1139,10 @@ func step_simulation(delta: float, puck: PuckController, all_skaters: Array) -> 
 					SoundSynth.play_sfx_3d("pad_save", cpos, -0.5, 1.08, 36.0, 7.5)
 					XRManager.trigger_haptic("left" if not GameConfig.left_handed else "right", 140.0, 0.85, 0.16)
 					goalie_save_made.emit(self)
-			# Smooth configurable VR comfort vignette (off / moving / turning / moving+turning / turbo+turning / always)
+			# Smooth configurable VR comfort vignette (off / moving / turning / moving+turning / checks+turning / always)
 			var spd_ratio := clampf(Vector2(velocity.x, velocity.z).length() / 11.5, 0.0, 1.0)
-			var is_intense := knockdown_timer > 0.0 or dash_timer > 0.0 or turbo_active
+			var is_intense := knockdown_timer > 0.0 or dash_timer > 0.0
 			vr_rig.call("update_comfort_vignette", spd_ratio, is_intense, delta)
-
-	if input_release_shot or not input_charging:
-		_shot_turbo_boosted = false
 
 	# Reset one-shot remote flags
 	input_release_shot = false
@@ -1686,8 +1733,14 @@ func update_spatial_audio(delta: float, listener_node: Node3D) -> void:
 		_skate_audio.pitch_scale = lerpf(_skate_audio.pitch_scale, target_pitch, clampf(delta * 8.0, 0.0, 1.0))
 
 
+func is_stamina_usable() -> bool:
+	if is_goalie:
+		return stamina >= STAMINA_LOW_THRESHOLD
+	return dash_timer > 0.0 or stamina >= SHOT_MIN_STAMINA
+
+
 func is_turbo_usable() -> bool:
-	return turbo_active or dash_timer > 0.0 or stamina >= TURBO_MIN_USE
+	return is_stamina_usable()
 
 
 func _on_local_shot_fired(power: float, is_one_timer: bool) -> void:
@@ -1740,7 +1793,7 @@ func _poll_vr_local_input(delta: float, puck: PuckController, all_skaters: Array
 
 	input_aim_high = ax_held
 	input_dash = grip_just
-	input_turbo = (not is_goalie) and grip_held and (turbo_active or stamina >= TURBO_MIN_USE)
+	input_turbo = false
 	input_goalie_dive = is_goalie and grip_just
 	input_cover_puck = is_goalie and ax_just
 	input_drop_pass = false
@@ -1765,12 +1818,12 @@ func _poll_vr_local_input(delta: float, puck: PuckController, all_skaters: Array
 			SoundSynth.play_sfx("pass_call", -3.0)
 
 	var poke_via_trig := false
+	var has_shot_stamina := is_goalie or stamina >= SHOT_MIN_STAMINA
 	if _was_charging:
 		if by_just:
 			input_charging = false
 			input_release_shot = false
 			_was_charging = false
-			_shot_turbo_boosted = false
 			if stick != null:
 				stick.cancel_charge()
 		elif not trig_held:
@@ -1782,9 +1835,14 @@ func _poll_vr_local_input(delta: float, puck: PuckController, all_skaters: Array
 			input_release_shot = false
 	elif trig_just:
 		if can_shoot:
-			input_charging = true
-			_was_charging = true
-			input_release_shot = false
+			if has_shot_stamina:
+				input_charging = true
+				_was_charging = true
+				input_release_shot = false
+			else:
+				input_charging = false
+				input_release_shot = false
+				_notify_stamina_denied("shot")
 		else:
 			poke_via_trig = true
 			input_charging = false
@@ -1864,7 +1922,7 @@ func _update_local_camera(delta: float) -> void:
 			var punch := sin(fp_p * PI)
 			_fp_fist_mesh.position = Vector3(lerpf(0.28, 0.04, punch), lerpf(-0.34, -0.14, punch), lerpf(-0.38, -0.78, punch))
 			_fp_fist_mesh.scale = Vector3.ONE * (1.0 + punch * 0.22)
-	var target_fov := GameConfig.fov + clampf(horiz_speed * 0.36, 0.0, 5.2) + (3.0 if (turbo_active or dash_timer > 0.0) else 0.0) + celly_fov_extra
+	var target_fov := GameConfig.fov + clampf(horiz_speed * 0.36, 0.0, 5.2) + (3.0 if dash_timer > 0.0 else 0.0) + celly_fov_extra
 	camera.fov = lerpf(camera.fov, target_fov, clampf(delta * 8.5, 0.0, 1.0))
 
 

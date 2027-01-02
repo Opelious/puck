@@ -755,7 +755,7 @@ func _physics_process(delta: float) -> void:
 	if phase == Phase.PLAYING and not is_free_skate:
 		_step_team_pressure(delta, skater_list)
 	else:
-		_sync_skater_turbo_mults(skater_list)
+		_sync_skater_stamina_mults(skater_list)
 
 	_step_ambient_stick_clatter(delta, skater_list, audio_listener)
 	_step_skate_trails(skater_list)
@@ -807,6 +807,12 @@ func _physics_process(delta: float) -> void:
 				_net_send_accum = 0.0
 			if NetworkManager.is_host:
 				_broadcast_snapshot()
+			elif is_ref_mode and referee != null and is_instance_valid(referee):
+				NetworkManager.send_relay({
+					"kind": "ref_state",
+					"idx": local_ref_idx,
+					"d": referee.call("serialize_ref_state"),
+				}, NetworkManager.host_peer_id)
 			elif local_player != null and is_instance_valid(local_player):
 				NetworkManager.send_relay({
 					"kind": "inp",
@@ -1402,6 +1408,7 @@ func _spawn_skater_from_entry(entry: Dictionary) -> PlayerController:
 	pc.goalie_save_made.connect(_on_goalie_save_made)
 	pc.call_for_pass.connect(_on_call_for_pass)
 	pc.celebration_triggered.connect(_on_skater_celebration_triggered)
+	pc.stamina_action_denied.connect(_on_skater_stamina_denied.bind(pc))
 	if pc.stick != null:
 		var shooter_ref: PlayerController = pc
 		pc.stick.shot_fired.connect(func(power: float, is_one_timer: bool) -> void:
@@ -1932,6 +1939,23 @@ func _broadcast_snapshot() -> void:
 			snappedf(s.stamina, 0.02),
 			s.turbo_active,
 		])
+	var ref_arr := []
+	for r_i in range(referees.size()):
+		var rn := referees[r_i]
+		if rn == null or not is_instance_valid(rn):
+			continue
+		var rvel: Vector3 = (rn as CharacterBody3D).velocity if rn is CharacterBody3D else Vector3.ZERO
+		ref_arr.append([
+			r_i,
+			snappedf(rn.global_position.x, 0.02),
+			snappedf(rn.global_position.y, 0.02),
+			snappedf(rn.global_position.z, 0.02),
+			snappedf(float(rn.get("look_yaw")), 0.01),
+			snappedf(float(rn.get("look_pitch")), 0.01),
+			snappedf(rvel.x, 0.05),
+			snappedf(rvel.z, 0.05),
+			int(rn.get("active_signal")),
+		])
 	NetworkManager.send_relay({
 		"kind": "snap",
 		"p": [
@@ -1945,6 +1969,7 @@ func _broadcast_snapshot() -> void:
 			puck.last_touch_team,
 		],
 		"s": sk_arr,
+		"r": ref_arr,
 		"bs": blue_score,
 		"cs": coral_score,
 		"t": snappedf(time_remaining, 0.1),
@@ -1964,6 +1989,19 @@ func _on_relay_message(from_peer: int, payload: Dictionary) -> void:
 	if kind == "inp" and NetworkManager.is_host:
 		if skaters.has(from_peer):
 			skaters[from_peer].apply_remote_input(payload.get("d", {}))
+	elif kind == "ref_state" and NetworkManager.is_host:
+		var rd: Dictionary = payload.get("d", {})
+		for rn in referees:
+			if rn != null and is_instance_valid(rn) and int(rn.get("ref_peer_id")) == from_peer and not bool(rn.get("is_local_human")):
+				rn.call(
+					"apply_network_pose",
+					Vector3(float(rd.get("x", rn.global_position.x)), float(rd.get("y", rn.global_position.y)), float(rd.get("z", rn.global_position.z))),
+					float(rd.get("yw", float(rn.get("look_yaw")))),
+					float(rd.get("pt", float(rn.get("look_pitch")))),
+					Vector3(float(rd.get("vx", 0.0)), 0.0, float(rd.get("vz", 0.0))),
+					int(rd.get("sg", -1))
+				)
+				break
 	elif kind == "fo" and NetworkManager.is_host:
 		if skaters.has(from_peer) and phase == Phase.COUNTDOWN:
 			var sc: PlayerController = skaters[from_peer]
@@ -1994,6 +2032,20 @@ func _on_relay_message(from_peer: int, payload: Dictionary) -> void:
 						float(row[9]) if row.size() >= 10 else -1.0,
 						bool(row[10]) if row.size() >= 11 else false
 					)
+		for rrow in payload.get("r", []):
+			if typeof(rrow) == TYPE_ARRAY and rrow.size() >= 9:
+				var r_i := int(rrow[0])
+				if r_i >= 0 and r_i < referees.size():
+					var rn := referees[r_i]
+					if rn != null and is_instance_valid(rn) and not bool(rn.get("is_local_human")):
+						rn.call(
+							"apply_network_pose",
+							Vector3(float(rrow[1]), float(rrow[2]), float(rrow[3])),
+							float(rrow[4]),
+							float(rrow[5]),
+							Vector3(float(rrow[6]), 0.0, float(rrow[7])),
+							int(rrow[8])
+						)
 		blue_score = int(payload.get("bs", blue_score))
 		coral_score = int(payload.get("cs", coral_score))
 		time_remaining = float(payload.get("t", time_remaining))
@@ -2190,6 +2242,7 @@ func sync_live_roster_from_room() -> void:
 
 	var desired_humans: Dictionary = {} # peerId -> room_player dict (team 0 or 1)
 	var desired_ref_peers: Array[int] = []
+	var desired_ref_names: Dictionary = {}
 	for p in NetworkManager.room_players:
 		var pid := int(p.get("peerId", -1))
 		var tm := int(p.get("team", GameConfig.TEAM_SPECTATOR))
@@ -2197,6 +2250,7 @@ func sync_live_roster_from_room() -> void:
 			desired_humans[pid] = p
 		elif tm == GameConfig.TEAM_REFEREE:
 			desired_ref_peers.append(pid)
+			desired_ref_names[pid] = str(p.get("name", "Referee"))
 
 	# 1. Remove any human skater whose peer left, became Spectator/Ref, or switched team/goalie role
 	var remove_ids: Array[int] = []
@@ -2312,10 +2366,11 @@ func sync_live_roster_from_room() -> void:
 				continue
 			var other_r: Node3D = referees[1 - r_i] if referees.size() == 2 else null
 			var peer_for_slot := desired_ref_peers[r_i] if r_i < desired_ref_peers.size() else -1
+			var name_for_slot: String = str(desired_ref_names.get(peer_for_slot, "")) if peer_for_slot > 0 else ""
 			var is_local_slot := is_ref_mode and ((peer_for_slot == NetworkManager.local_peer_id) or (desired_ref_peers.is_empty() and r_i == 0))
 			if is_local_slot:
 				new_local_ref_idx = r_i
-			r_node.call("configure_ref_role", r_i, is_two_ref_mode, other_r, peer_for_slot)
+			r_node.call("configure_ref_role", r_i, is_two_ref_mode, other_r, peer_for_slot, name_for_slot)
 			if is_local_slot:
 				r_node.call("enable_player_control", true)
 			else:
@@ -2382,23 +2437,29 @@ func _update_hud_and_jumbotron() -> void:
 	if hud != null:
 		var active_actor: Node3D = referee if (is_ref_mode and referee != null) else local_player
 		var charge := local_player.stick.charge_amount if (not is_ref_mode and local_player != null and local_player.stick != null) else 0.0
-		var turbo_ratio := 1.0
+		var stamina_ratio := 1.0
 		if active_actor != null:
 			if active_actor.has_method("get_stamina_ratio"):
-				turbo_ratio = float(active_actor.call("get_stamina_ratio"))
+				stamina_ratio = float(active_actor.call("get_stamina_ratio"))
 			else:
-				turbo_ratio = float(active_actor.get("stamina")) / PlayerController.MAX_STAMINA
-		var turbo_on := false
+				stamina_ratio = float(active_actor.get("stamina")) / PlayerController.MAX_STAMINA
+		var stamina_active := false
 		if is_ref_mode and referee != null:
-			turbo_on = bool(referee.get("turbo_active"))
+			stamina_active = bool(referee.get("turbo_active"))
 		elif local_player != null:
-			turbo_on = local_player.turbo_active or local_player.dash_timer > 0.0 or local_player._shot_turbo_boosted
-		var turbo_usable := bool(active_actor.call("is_turbo_usable")) if (active_actor != null and active_actor.has_method("is_turbo_usable")) else true
+			stamina_active = local_player.dash_timer > 0.0
+		var stamina_usable := true
+		if active_actor != null:
+			if active_actor.has_method("is_stamina_usable"):
+				stamina_usable = bool(active_actor.call("is_stamina_usable"))
+			elif active_actor.has_method("is_turbo_usable"):
+				stamina_usable = bool(active_actor.call("is_turbo_usable"))
 		var aim_high := local_player.input_aim_high if (not is_ref_mode and local_player != null) else false
 		var actor_vel: Vector3 = active_actor.velocity if (active_actor is CharacterBody3D) else Vector3.ZERO
 		var speed := Vector2(actor_vel.x, actor_vel.z).length()
 		var is_goalie_hud := (not is_ref_mode) and local_player != null and local_player.is_goalie
-		hud.update_hud(blue_score, coral_score, clock_str, charge, turbo_ratio, turbo_on, turbo_usable, aim_high, speed, NetworkManager.room_code, NetworkManager.ping_ms, is_goalie_hud)
+		var min_threshold := 0.25 if (is_ref_mode or is_goalie_hud) else (PlayerController.SHOT_MIN_STAMINA / PlayerController.MAX_STAMINA)
+		hud.update_hud(blue_score, coral_score, clock_str, charge, stamina_ratio, stamina_active, stamina_usable, aim_high, speed, NetworkManager.room_code, NetworkManager.ping_ms, is_goalie_hud, min_threshold)
 		var taking_faceoff := (not is_ref_mode) and (not is_spectator) and _is_local_centerman()
 		hud.set_faceoff_ui(phase == Phase.COUNTDOWN and _uses_faceoff_duel() and taking_faceoff, _local_faceoff_move, taking_faceoff, _faceoff_dropping, referee != null)
 		var show_celly_ui := (
@@ -2738,8 +2799,13 @@ func step_two_ref_authority(delta: float, skater_list: Array) -> void:
 
 # ==============================================================================
 # ==============================================================================
-# TEAM SUSTAINED PRESSURE (BEHIND-THE-SCENES -> FASTER TURBO REGEN, GOAL RELIEF)
+# TEAM SUSTAINED PRESSURE (BEHIND-THE-SCENES -> FASTER STAMINA REGEN, GOAL RELIEF)
 # ==============================================================================
+
+func _on_skater_stamina_denied(_action_name: String, skater: PlayerController) -> void:
+	if skater == local_player and hud != null and hud.has_method("trigger_stamina_denied"):
+		hud.trigger_stamina_denied()
+
 
 func add_team_pressure(team_id: int, amount: float) -> void:
 	if team_id != GameConfig.TEAM_BLUE and team_id != GameConfig.TEAM_CORAL:
@@ -2751,15 +2817,19 @@ func add_team_pressure(team_id: int, amount: float) -> void:
 func relieve_all_team_pressure() -> void:
 	team_pressure[GameConfig.TEAM_BLUE] = 0.0
 	team_pressure[GameConfig.TEAM_CORAL] = 0.0
-	_sync_skater_turbo_mults(_skaters_cache)
+	_sync_skater_stamina_mults(_skaters_cache)
 
 
 func get_team_pressure(team_id: int) -> float:
 	return clampf(float(team_pressure.get(team_id, 0.0)), 0.0, 1.0)
 
 
-func get_team_turbo_regen_mult(team_id: int) -> float:
+func get_team_stamina_regen_mult(team_id: int) -> float:
 	return 1.0 + get_team_pressure(team_id) * TEAM_PRESSURE_MAX_TURBO_BONUS
+
+
+func get_team_turbo_regen_mult(team_id: int) -> float:
+	return get_team_stamina_regen_mult(team_id)
 
 
 func _on_puck_pass_completed(team_id: int, _passer_id: int, _receiver_id: int, world_pos: Vector3) -> void:
@@ -2781,12 +2851,12 @@ func _step_team_pressure(delta: float, skater_list: Array) -> void:
 				add_team_pressure(tid, -TEAM_PRESSURE_DECAY_OPPONENT * delta)
 			else:
 				add_team_pressure(tid, -TEAM_PRESSURE_DECAY_IDLE * delta)
-	_sync_skater_turbo_mults(skater_list)
+	_sync_skater_stamina_mults(skater_list)
 
 
-func _sync_skater_turbo_mults(skater_list: Array) -> void:
-	var blue_mult := get_team_turbo_regen_mult(GameConfig.TEAM_BLUE)
-	var coral_mult := get_team_turbo_regen_mult(GameConfig.TEAM_CORAL)
+func _sync_skater_stamina_mults(skater_list: Array) -> void:
+	var blue_mult := get_team_stamina_regen_mult(GameConfig.TEAM_BLUE)
+	var coral_mult := get_team_stamina_regen_mult(GameConfig.TEAM_CORAL)
 	var blue_p := get_team_pressure(GameConfig.TEAM_BLUE)
 	var coral_p := get_team_pressure(GameConfig.TEAM_CORAL)
 	for s in skater_list:
@@ -2794,13 +2864,13 @@ func _sync_skater_turbo_mults(skater_list: Array) -> void:
 		if pc == null or not is_instance_valid(pc):
 			continue
 		if pc.team == GameConfig.TEAM_BLUE:
-			pc.team_turbo_regen_mult = blue_mult
+			pc.team_stamina_regen_mult = blue_mult
 			pc.opp_pressure_level = coral_p
 		elif pc.team == GameConfig.TEAM_CORAL:
-			pc.team_turbo_regen_mult = coral_mult
+			pc.team_stamina_regen_mult = coral_mult
 			pc.opp_pressure_level = blue_p
 		else:
-			pc.team_turbo_regen_mult = 1.0
+			pc.team_stamina_regen_mult = 1.0
 			pc.opp_pressure_level = 0.0
 
 

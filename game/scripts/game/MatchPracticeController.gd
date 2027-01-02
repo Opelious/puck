@@ -27,9 +27,12 @@ func sync_practice_scene_nodes() -> void:
 
 	mc.active_team_size = clampi(int(GameConfig.match_settings.get("team_size", 3)), 1, GameConfig.MAX_TEAM_SKATERS)
 	var human_ref_peers: Array[int] = []
+	var human_ref_names: Dictionary = {}
 	for p_entry in NetworkManager.room_players:
 		if int(p_entry.get("team", -1)) == GameConfig.TEAM_REFEREE:
-			human_ref_peers.append(int(p_entry.get("peerId", -1)))
+			var rpid := int(p_entry.get("peerId", -1))
+			human_ref_peers.append(rpid)
+			human_ref_names[rpid] = str(p_entry.get("name", "Referee"))
 	mc.is_two_ref_mode = mc.ref_enabled and (not mc.is_free_skate) and (mc.active_team_size >= 5) and bool(GameConfig.match_settings.get("two_refs", true))
 
 	for old_r in mc.referees:
@@ -54,10 +57,11 @@ func sync_practice_scene_nodes() -> void:
 			var r_node: Node3D = mc.referees[r_i]
 			var other_r: Node3D = mc.referees[1 - r_i] if mc.referees.size() == 2 else null
 			var peer_for_slot := human_ref_peers[r_i] if r_i < human_ref_peers.size() else -1
+			var name_for_slot: String = str(human_ref_names.get(peer_for_slot, "")) if peer_for_slot > 0 else ""
 			var is_local_slot: bool = mc.is_ref_mode and ((peer_for_slot == NetworkManager.local_peer_id) or (human_ref_peers.is_empty() and r_i == 0))
 			if is_local_slot:
 				mc.local_ref_idx = r_i
-			r_node.call("configure_ref_role", r_i, mc.is_two_ref_mode, other_r, peer_for_slot)
+			r_node.call("configure_ref_role", r_i, mc.is_two_ref_mode, other_r, peer_for_slot, name_for_slot)
 			if is_local_slot:
 				r_node.call("enable_player_control", true)
 			else:

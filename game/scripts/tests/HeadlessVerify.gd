@@ -195,43 +195,101 @@ func _run_checks() -> void:
 		return
 	print("[OK] On-ice slapshot physics verified (puck velocity: %.1f m/s)" % puck_spd)
 
-	# Verify Turbo minimum threshold (0.25 bar = 0.50 stamina) and shot-charge turbo channeling (no check lunge!)
+	# Verify Action-Based Stamina system (no skater Turbo sprint; checks, pokes & shots gated by min stamina; drop pass always free!)
 	lp.call("set_spawn", Vector3(0.0, 0.1, 10.0), PI)
-	lp.set("stamina", 0.35) # Below 25% usable threshold
+
+	# 1. Body Check blocked below CHECK_COST (0.90), and holding Shift does not activate Turbo sprint
+	lp.set("stamina", 0.50)
 	Input.action_press("dash")
 	await physics_frame
-	if bool(lp.get("turbo_active")):
-		push_error("Expected Turbo to stay inactive below 25%% bar")
+	if bool(lp.get("turbo_active")) or float(lp.get("dash_timer")) > 0.0:
+		push_error("Expected Body Check blocked below CHECK_COST and no skater Turbo sprint")
 		Input.action_release("dash")
 		quit(19)
 		return
 	Input.action_release("dash")
 	await physics_frame
 
-	# Pressing Turbo while charging a shot channels into the shot without checking forward
+	# 2. Body Check succeeds at full stamina and consumes CHECK_COST (0.90)
+	lp.set("stamina", 2.0)
+	Input.action_press("dash")
+	await physics_frame
+	var post_check_stam: float = float(lp.get("stamina"))
+	if float(lp.get("dash_timer")) <= 0.0 or post_check_stam > 1.15:
+		push_error("Expected Body Check to lunge and consume CHECK_COST (stamina=%.2f)" % post_check_stam)
+		Input.action_release("dash")
+		quit(20)
+		return
+	Input.action_release("dash")
+	await physics_frame
+
+	# 3. Poke Check blocked below POKE_COST (0.35), succeeds & consumes POKE_COST above threshold
+	lp.call("set_spawn", Vector3(0.0, 0.1, 10.0), PI)
+	lp.set("stamina", 0.20)
+	Input.action_press("poke_check")
+	await physics_frame
+	if float(stick_node.get("_poke_anim")) > 0.0:
+		push_error("Expected Poke Check to be blocked below POKE_COST")
+		Input.action_release("poke_check")
+		quit(21)
+		return
+	Input.action_release("poke_check")
+	await physics_frame
+
+	lp.set("stamina", 1.0)
+	Input.action_press("poke_check")
+	await physics_frame
+	var post_poke_stam: float = float(lp.get("stamina"))
+	if float(stick_node.get("_poke_anim")) <= 0.0 or post_poke_stam > 0.70:
+		push_error("Expected Poke Check to trigger and consume POKE_COST (stamina=%.2f)" % post_poke_stam)
+		Input.action_release("poke_check")
+		quit(22)
+		return
+	Input.action_release("poke_check")
+	await physics_frame
+
+	# 4. Shot blocked below SHOT_MIN_STAMINA (0.30); Slapshot succeeds & consumes SHOT_SLAP_COST (0.70) above threshold
+	lp.call("set_spawn", Vector3(0.0, 0.1, 10.0), PI)
+	puck.call("reset_for_faceoff", Vector3(0.0, 0.18, 11.1))
+	lp.set("stamina", 0.15)
+	Input.action_press("shoot")
+	await physics_frame
+	if bool(lp.get("input_charging")):
+		push_error("Expected Shot charging to be blocked below SHOT_MIN_STAMINA")
+		Input.action_release("shoot")
+		quit(23)
+		return
+	Input.action_release("shoot")
+	await physics_frame
+
 	lp.set("stamina", 2.0)
 	puck.call("reset_for_faceoff", Vector3(0.0, 0.18, 11.1))
 	Input.action_press("shoot")
 	await physics_frame
-	Input.action_press("dash")
-	await physics_frame
-	if float(lp.get("dash_timer")) > 0.0 or not bool(lp.get("turbo_active")):
-		push_error("Expected Turbo during shot charge to boost shot without triggering check lunge")
-		Input.action_release("dash")
-		Input.action_release("shoot")
-		quit(20)
-		return
 	stick_node.set("charge_amount", 0.82) # Sweet-spot Slapshot target!
 	Input.action_release("shoot")
 	await physics_frame
 	await physics_frame
-	var turbo_shot_spd: float = puck.linear_velocity.length()
-	Input.action_release("dash")
-	if turbo_shot_spd <= puck_spd:
-		push_error("Expected Turbo-boosted slapshot (%.1f) to beat normal shot (%.1f)" % [turbo_shot_spd, puck_spd])
+	var post_slap_stam: float = float(lp.get("stamina"))
+	var slap_shot_spd: float = puck.linear_velocity.length()
+	if slap_shot_spd < 14.0 or post_slap_stam > 1.35:
+		push_error("Expected Slapshot to fire (%.1f m/s) and consume SHOT_SLAP_COST (stamina=%.2f)" % [slap_shot_spd, post_slap_stam])
 		quit(17)
 		return
-	print("[OK] Turbo 25%% threshold, shot-charge channeling & golf-target slapshot verified (%.1f m/s vs %.1f m/s)" % [turbo_shot_spd, puck_spd])
+
+	# 5. Drop Pass remains allowed even at 0.0 stamina!
+	lp.call("set_spawn", Vector3(0.0, 0.1, 10.0), PI)
+	puck.call("reset_for_faceoff", Vector3(0.0, 0.18, 11.1))
+	lp.set("stamina", 0.0)
+	Input.action_press("drop_pass")
+	await physics_frame
+	await physics_frame
+	Input.action_release("drop_pass")
+	if puck.linear_velocity.length() < 1.0:
+		push_error("Expected Drop Pass to succeed even at 0.0 stamina (puck speed=%.2f)" % puck.linear_velocity.length())
+		quit(24)
+		return
+	print("[OK] Stamina action costs, min-stamina gating (check/poke/shot), no skater turbo & free drop pass verified (slap: %.1f m/s)" % slap_shot_spd)
 
 	# Verify holding Aim High elevates the shot (and high charge produces strong upward lift)
 	lp.call("set_spawn", Vector3(0.0, 0.1, 16.0), PI)

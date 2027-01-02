@@ -228,7 +228,8 @@ func update_hud(
 	speed_mps: float,
 	code: String,
 	ping_ms: int,
-	is_goalie_stamina: bool = false
+	is_goalie_stamina: bool = false,
+	min_threshold: float = 0.25
 ) -> void:
 	if blue != _last_blue_hud:
 		_last_blue_hud = blue
@@ -264,7 +265,7 @@ func update_hud(
 		elif charge >= StickController.SLAP_ZONE_START:
 			phase_key = 2
 		elif charge >= StickController.LOB_MAX:
-			phase_key = 1 + (10 if turbo_active else 0)
+			phase_key = 1
 		if phase_key != _last_shot_phase:
 			_last_shot_phase = phase_key
 			if _shot_phase_lbl != null:
@@ -289,8 +290,6 @@ func update_hud(
 					_charge_fill_sb.bg_color = Color(1.0, 0.54, 0.20)
 				elif charge < StickController.LOB_MAX:
 					_charge_fill_sb.bg_color = Color(0.24, 0.82, 0.96) # Lob phase
-				elif turbo_active:
-					_charge_fill_sb.bg_color = Color(1.0, 0.76, 0.18) # Turbo-boosted wristshot
 				else:
 					_charge_fill_sb.bg_color = Color(1.0, 0.44, 0.58) # Wristshot phase
 	elif _prev_charge > 0.01:
@@ -304,7 +303,7 @@ func update_hud(
 		if _reticle != null:
 			_reticle.set_aim_high(aim_high)
 	if _turbo_dial != null:
-		_turbo_dial.set_state(clampf(turbo_ratio, 0.0, 1.0), turbo_active, turbo_usable, is_goalie_stamina)
+		_turbo_dial.set_state(clampf(turbo_ratio, 0.0, 1.0), turbo_active, turbo_usable, is_goalie_stamina, min_threshold)
 	if _speed_lbl != null:
 		var kmh := int(round(speed_mps * 3.6))
 		if kmh != _last_speed_kmh:
@@ -314,6 +313,11 @@ func update_hud(
 		if spd_t != _last_speed_turbo:
 			_last_speed_turbo = spd_t
 			_speed_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.34) if turbo_active else Color.WHITE)
+
+
+func trigger_stamina_denied() -> void:
+	if _turbo_dial != null:
+		_turbo_dial.trigger_denied_flash()
 
 
 func update_screen_indicators(puck_data: Dictionary, teammates_data: Array) -> void:

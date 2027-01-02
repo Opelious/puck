@@ -161,55 +161,75 @@ class TurboFireDial extends Control:
 	var _active: bool = false
 	var _usable: bool = true
 	var _goalie_stamina: bool = false
+	var _threshold_ratio: float = 0.25
 	var _pulse_t: float = 0.0
+	var _denied_flash_t: float = 0.0
 
-	func set_state(ratio: float, active: bool, usable: bool, goalie_stamina: bool = false) -> void:
-		var changed := (not is_equal_approx(_ratio, ratio)) or (_active != active) or (_usable != usable) or (_goalie_stamina != goalie_stamina)
-		_ratio = clampf(ratio, 0.0, 1.0)
+	func set_state(ratio: float, active: bool, usable: bool, goalie_stamina: bool = false, threshold_ratio: float = 0.25) -> void:
+		var clamped_r := clampf(ratio, 0.0, 1.0)
+		var clamped_th := clampf(threshold_ratio, 0.05, 0.90)
+		var changed := (not is_equal_approx(_ratio, clamped_r)) or (_active != active) or (_usable != usable) or (_goalie_stamina != goalie_stamina) or (not is_equal_approx(_threshold_ratio, clamped_th))
+		_ratio = clamped_r
 		_active = active
 		_usable = usable
 		_goalie_stamina = goalie_stamina
+		_threshold_ratio = clamped_th
 		if changed:
 			queue_redraw()
 
+	func trigger_denied_flash() -> void:
+		_denied_flash_t = 0.30
+		queue_redraw()
+
 	func _process(delta: float) -> void:
+		var redraw := false
 		if _active:
 			_pulse_t += delta * 10.0
+			redraw = true
+		if _denied_flash_t > 0.0:
+			_denied_flash_t = maxf(0.0, _denied_flash_t - delta)
+			redraw = true
+		if redraw:
 			queue_redraw()
 
 	func get_dial_color() -> Color:
+		if _denied_flash_t > 0.0:
+			return Color(1.0, 0.22, 0.22) # Bright red flash: action blocked by low stamina
 		if not _usable:
-			return Color(0.94, 0.26, 0.24) # Red: exhausted (below 25% usable threshold)
+			return Color(0.94, 0.26, 0.24) # Red: exhausted (below minimum usable threshold)
 		if _active:
-			return Color(1.0, 0.54, 0.14) # Fiery orange: actively burning Turbo
+			return Color(1.0, 0.62, 0.16) # Amber-orange: actively spending Stamina
 		if _ratio >= 0.995:
-			return Color(0.22, 0.88, 0.44) # Green: fully charged
-		return Color(1.0, 0.86, 0.20) # Yellow: recharging
+			return Color(0.22, 0.88, 0.44) # Green: full Stamina
+		return Color(1.0, 0.86, 0.20) # Yellow: recharging Stamina
 
 	func _draw() -> void:
-		var c := size * 0.5
+		var shake_x := sin(_denied_flash_t * 68.0) * 4.5 * (_denied_flash_t / 0.30) if _denied_flash_t > 0.0 else 0.0
+		var c := size * 0.5 + Vector2(shake_x, 0.0)
 		var radius := minf(size.x, size.y) * 0.41
 		var dial_col := get_dial_color()
 
 		# Frosted dark circular badge backing
 		draw_circle(c, radius + 5.5, Color(0.06, 0.12, 0.22, 0.76))
-		draw_arc(c, radius + 5.5, 0.0, TAU, 40, Color(1.0, 1.0, 1.0, 0.28), 2.0, true)
+		var ring_col := Color(1.0, 0.34, 0.34, 0.85) if _denied_flash_t > 0.0 else Color(1.0, 1.0, 1.0, 0.28)
+		draw_arc(c, radius + 5.5, 0.0, TAU, 40, ring_col, 2.2 if _denied_flash_t > 0.0 else 2.0, true)
 
 		# Dial background track
 		draw_arc(c, radius, 0.0, TAU, 44, Color(0.20, 0.28, 0.40, 0.85), 6.5, true)
 
-		# Radial Turbo fill arc (fills & drains clockwise from 12 o'clock)
+		# Radial Stamina fill arc (fills & drains clockwise from 12 o'clock)
 		if _ratio > 0.005:
 			var start_a := -PI * 0.5
 			var end_a := start_a + _ratio * TAU
 			var pts := maxi(8, int(ceil(_ratio * 48.0)))
 			draw_arc(c, radius, start_a, end_a, pts, dial_col, 7.0, true)
 
-		# Subtle 25% minimum usable threshold notch at 3 o'clock
-		var notch_dir := Vector2(1.0, 0.0)
-		draw_line(c + notch_dir * (radius - 4.2), c + notch_dir * (radius + 4.2), Color(1.0, 1.0, 1.0, 0.70), 2.0, true)
+		# Minimum usable threshold notch
+		var notch_a := -PI * 0.5 + _threshold_ratio * TAU
+		var notch_dir := Vector2(cos(notch_a), sin(notch_a))
+		draw_line(c + notch_dir * (radius - 4.2), c + notch_dir * (radius + 4.2), Color(1.0, 1.0, 1.0, 0.75), 2.0, true)
 
-		# Center icon: goalie shield emblem when in Goalie Stamina mode, stylized fire flame for Skaters/Ref!
+		# Center icon: goalie shield emblem when in Goalie Stamina mode, crisp lightning bolt for Skaters/Refs!
 		var pulse := 1.0 + (sin(_pulse_t) * 0.06 if _active else 0.0)
 		var sc := radius * 0.56 * pulse
 		if _goalie_stamina:
@@ -236,45 +256,28 @@ class TurboFireDial extends Control:
 			draw_colored_polygon(inner_s, si_col)
 			return
 
-		var flame_origin := c + Vector2(0.0, sc * 0.14)
-
-		var outer_pts := PackedVector2Array([
-			Vector2(0.04, -1.08),
-			Vector2(0.34, -0.56),
-			Vector2(0.68, -0.14),
-			Vector2(0.74, 0.36),
-			Vector2(0.48, 0.80),
-			Vector2(0.0, 0.94),
-			Vector2(-0.48, 0.80),
-			Vector2(-0.74, 0.34),
-			Vector2(-0.68, -0.14),
-			Vector2(-0.44, -0.52),
-			Vector2(-0.26, -0.34),
+		# Crisp stamina lightning bolt icon
+		var bolt_pts := PackedVector2Array([
+			Vector2(0.16, -0.96),
+			Vector2(-0.56, 0.08),
+			Vector2(-0.04, 0.08),
+			Vector2(-0.20, 0.96),
+			Vector2(0.58, -0.10),
+			Vector2(0.06, -0.10),
 		])
-		var xform_outer := PackedVector2Array()
-		xform_outer.resize(outer_pts.size())
-		for i in range(outer_pts.size()):
-			xform_outer[i] = flame_origin + outer_pts[i] * sc
-
-		var outer_col := dial_col if _ratio > 0.02 else Color(0.45, 0.52, 0.62, 0.65)
-		draw_colored_polygon(xform_outer, outer_col)
-
-		var inner_pts := PackedVector2Array([
-			Vector2(0.0, -0.34),
-			Vector2(0.28, 0.08),
-			Vector2(0.34, 0.48),
-			Vector2(0.0, 0.76),
-			Vector2(-0.34, 0.48),
-			Vector2(-0.28, 0.08),
-		])
-		var xform_inner := PackedVector2Array()
-		xform_inner.resize(inner_pts.size())
-		for i in range(inner_pts.size()):
-			xform_inner[i] = flame_origin + inner_pts[i] * sc
-
-		var inner_col := outer_col.lightened(0.42)
-		inner_col.a = 0.92 if _ratio > 0.02 else 0.35
-		draw_colored_polygon(xform_inner, inner_col)
+		var xform_bolt := PackedVector2Array()
+		xform_bolt.resize(bolt_pts.size())
+		for i in range(bolt_pts.size()):
+			xform_bolt[i] = c + bolt_pts[i] * sc
+		var bolt_col := dial_col if _ratio > 0.02 else Color(0.45, 0.52, 0.62, 0.65)
+		draw_colored_polygon(xform_bolt, bolt_col)
+		var inner_bolt := PackedVector2Array()
+		inner_bolt.resize(bolt_pts.size())
+		for i in range(bolt_pts.size()):
+			inner_bolt[i] = c + bolt_pts[i] * (sc * 0.55)
+		var inner_col := bolt_col.lightened(0.42)
+		inner_col.a = 0.88 if _ratio > 0.02 else 0.35
+		draw_colored_polygon(inner_bolt, inner_col)
 
 
 class ScreenIndicators extends Control:

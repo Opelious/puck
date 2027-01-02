@@ -29,6 +29,7 @@ var _socket: WebSocketPeer = null
 var _pending_action: Dictionary = {}
 var _was_open: bool = false
 var _ping_timer: float = 0.0
+var _connected_at_ms: int = 0
 var _online_role_overrides: Dictionary = {} # peer_id -> {"team": int, "isGoalie": bool} (compat fallback for older relay servers)
 
 # Built-in LAN/Wi-Fi WebSocket host & UDP auto-discovery (no cloud relay or internet required!)
@@ -72,6 +73,7 @@ func _process(delta: float) -> void:
 		WebSocketPeer.STATE_OPEN:
 			if not _was_open:
 				_was_open = true
+				_connected_at_ms = Time.get_ticks_msec()
 				if not _pending_action.is_empty():
 					_send_raw(_pending_action)
 					_pending_action.clear()
@@ -100,12 +102,21 @@ func _process(delta: float) -> void:
 				else:
 					connection_error.emit("Could not connect to relay server. Check URL or internet connection.")
 			elif was_online:
-				if last_disconnect_reason.is_empty() and close_code > 0 and close_code != 1000:
-					last_disconnect_reason = "Disconnected from %s room (code %d%s)." % [
-						"LAN" if was_lan else "online",
-						close_code,
-						(": " + close_reason) if not close_reason.is_empty() else ""
-					]
+				var alive_s := maxi(0, int((Time.get_ticks_msec() - _connected_at_ms) / 1000)) if _connected_at_ms > 0 else 0
+				push_warning("NetworkManager: WebSocket closed (lan=%s, code=%d, reason='%s', alive=%ds)" % [str(was_lan), close_code, close_reason, alive_s])
+				if last_disconnect_reason.is_empty():
+					if close_code > 0 and close_code != 1000:
+						last_disconnect_reason = "Disconnected from %s room (code %d%s, %ds)." % [
+							"LAN" if was_lan else "online",
+							close_code,
+							(": " + close_reason) if not close_reason.is_empty() else "",
+							alive_s
+						]
+					else:
+						last_disconnect_reason = "Disconnected from %s room (connection dropped after %ds)." % [
+							"LAN" if was_lan else "online",
+							alive_s
+						]
 				disconnected.emit()
 
 
@@ -497,7 +508,7 @@ func send_relay(payload: Dictionary, to_peer: int = 0) -> void:
 		return
 	# Drop non-critical high-rate snapshots/inputs if the outbound buffer is congested so control/event frames never starve.
 	var kind := str(payload.get("kind", ""))
-	if (kind == "snap" or kind == "inp") and _socket.get_current_outbound_buffered_amount() > 65536:
+	if (kind == "snap" or kind == "inp" or kind == "ref_state") and _socket.get_current_outbound_buffered_amount() > 65536:
 		return
 	_send_raw({
 		"type": "relay",
@@ -518,7 +529,9 @@ func _connect_and_send(url: String, lan_mode: bool, action: Dictionary) -> void:
 	_socket = WebSocketPeer.new()
 	_socket.inbound_buffer_size = 512 * 1024
 	_socket.outbound_buffer_size = 512 * 1024
+	_socket.heartbeat_interval = 10.0
 	_was_open = false
+	_connected_at_ms = 0
 	_pending_action = action
 	var err := _socket.connect_to_url(url)
 	if err != OK:

@@ -400,14 +400,13 @@ func step_training(delta: float) -> void:
 
 		"gen_turbo_boost":
 			if lp != null:
-				var t_on := bool(lp.get("turbo_active"))
 				var stam := float(lp.get("stamina"))
-				if t_on and stam < 1.75:
+				if stam < 1.75:
 					_sub_flag_a = true
 					if guide_ui != null:
-						guide_ui.update_objective_progress(0, 1, "Nice boost! Now release Shift to recharge...")
-				elif _sub_flag_a and not t_on and stam >= 1.85:
-					_increment_progress("Turbo boosted & recharged!")
+						guide_ui.update_objective_progress(0, 1, "Stamina spent! Pause actions to recharge...")
+				elif _sub_flag_a and stam >= 1.85:
+					_increment_progress("Stamina spent & recharged!")
 
 		"gen_puck_vision":
 			if lp != null and puck != null:
