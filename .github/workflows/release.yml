@@ -27,12 +27,38 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   publish-release:
-    name: Package & Publish GitHub Release
+    name: Build & Publish Compiled Executables
     needs: verify
     runs-on: ubuntu-latest
+    env:
+      GODOT_VERSION: 4.8-stable
+      GODOT_TEMPLATE_DIR: 4.8.stable
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Cache Godot 4 binary & export templates
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/bin/godot
+            ~/.local/share/godot/export_templates/${{ env.GODOT_TEMPLATE_DIR }}
+          key: godot-release-linux-${{ env.GODOT_VERSION }}
+
+      - name: Install Godot 4 headless binary & export templates
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.local/bin ~/.local/share/godot/export_templates /tmp/godot
+          curl -fsSL "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip" -o /tmp/godot/godot.zip
+          unzip -q /tmp/godot/godot.zip -d /tmp/godot
+          mv "/tmp/godot/Godot_v${GODOT_VERSION}_linux.x86_64" ~/.local/bin/godot
+          chmod +x ~/.local/bin/godot
+          curl -fsSL "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz" -o /tmp/godot/templates.tpz
+          unzip -q /tmp/godot/templates.tpz -d /tmp/godot/tpl
+          rm -rf "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}"
+          mv /tmp/godot/tpl/templates "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}"
+          rm -rf /tmp/godot
 
       - name: Determine release channel and tag
         id: meta
@@ -56,9 +82,9 @@ jobs:
           echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
           echo "channel=${CHANNEL}" >> "$GITHUB_OUTPUT"
 
-      - name: Package game and relay bundles
+      - name: Export Windows & Steam Deck (Linux) executables
         run: |
-          mkdir -p dist
+          mkdir -p dist game/exports
           cat > game/build_info.cfg <<EOF
           [build]
           tag="${{ steps.meta.outputs.tag }}"
@@ -67,9 +93,16 @@ jobs:
           built_unix=$(date -u +%s)
           built_at="$(date -u +%Y-%m-%d\ %H:%M\ UTC)"
           EOF
-          zip -r -q "dist/puck-pop-godot-${{ steps.meta.outputs.tag }}.zip" game -x "game/.godot/*" "game/exports/*"
+
+          ~/.local/bin/godot --headless --path game --import --quit
+          ~/.local/bin/godot --headless --path game --export-release "Windows Desktop" "$PWD/dist/PUCK_POP.exe"
+          ~/.local/bin/godot --headless --path game --export-release "Steam Deck (Linux)" "$PWD/game/exports/PUCK_POP.x86_64"
+          chmod +x game/exports/PUCK_POP.x86_64
+          tar -czf "dist/PUCK_POP_SteamDeck.tar.gz" -C game/exports PUCK_POP.x86_64
           rm -f game/build_info.cfg
+
           tar -czf "dist/puck-pop-relay-${{ steps.meta.outputs.tag }}.tar.gz" --exclude="server/node_modules" server
+          ls -lh dist/
 
       - name: Publish GitHub Release
         env:
