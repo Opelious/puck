@@ -436,7 +436,7 @@ func _build_ice_floor() -> void:
 
 	var col := CollisionShape3D.new()
 	var box := BoxShape3D.new()
-	box.size = Vector3(GameConfig.RINK_HALF_WIDTH * 2.0 + 28.0, 1.0, GameConfig.RINK_HALF_LENGTH * 2.0 + 28.0)
+	box.size = Vector3(76.0, 1.0, 96.0)
 	col.shape = box
 	col.position = Vector3(0.0, -0.5, 0.0)
 	floor_body.add_child(col)
@@ -591,7 +591,33 @@ func _build_arena_shell() -> void:
 	zdoor.position = Vector3(22.0, 1.65, -(half_l - 0.26))
 	shell.add_child(zdoor)
 
-	# 3. Pitched wooden-deck roof panels
+	# 3. Pitched wooden-deck roof panels + physical arena enclosure colliders (so out-of-play pucks bounce inside the building and never disappear!)
+	var shell_col_body := StaticBody3D.new()
+	shell_col_body.name = "ArenaShellColliders"
+	shell_col_body.collision_layer = 1
+	shell_col_body.collision_mask = 7
+	var shell_pmat := PhysicsMaterial.new()
+	shell_pmat.friction = 0.28
+	shell_pmat.bounce = 0.42
+	shell_col_body.physics_material_override = shell_pmat
+	shell.add_child(shell_col_body)
+
+	for sx in [-1.0, 1.0]:
+		var sw_col := CollisionShape3D.new()
+		var sw_box := BoxShape3D.new()
+		sw_box.size = Vector3(0.8, roof_peak_y + 2.0, half_l * 2.0 + 1.4)
+		sw_col.shape = sw_box
+		sw_col.position = Vector3(sx * half_w, (roof_peak_y + 2.0) * 0.5, 0.0)
+		shell_col_body.add_child(sw_col)
+
+	for sz in [-1.0, 1.0]:
+		var ew_col := CollisionShape3D.new()
+		var ew_box := BoxShape3D.new()
+		ew_box.size = Vector3(half_w * 2.0 + 1.4, roof_peak_y + 2.0, 0.8)
+		ew_col.shape = ew_box
+		ew_col.position = Vector3(0.0, (roof_peak_y + 2.0) * 0.5, sz * half_l)
+		shell_col_body.add_child(ew_col)
+
 	var slope_dx := half_w
 	var slope_dy := roof_peak_y - wall_h
 	var slope_len := sqrt(slope_dx * slope_dx + slope_dy * slope_dy) + 1.0
@@ -605,6 +631,14 @@ func _build_arena_shell() -> void:
 		roof.position = Vector3(sx * (half_w * 0.5), (wall_h + roof_peak_y) * 0.5 + 0.15, 0.0)
 		roof.rotation.z = -sx * slope_angle
 		shell.add_child(roof)
+
+		var rf_col := CollisionShape3D.new()
+		var rf_box := BoxShape3D.new()
+		rf_box.size = Vector3(slope_len, 0.65, half_l * 2.0 + 1.2)
+		rf_col.shape = rf_box
+		rf_col.position = roof.position
+		rf_col.rotation.z = roof.rotation.z
+		shell_col_body.add_child(rf_col)
 
 	# 4. Exposed timber roof trusses, wall pilasters, and overhead hanging rink lights
 	var truss_zs := [-36.0, -24.0, -12.0, 0.0, 12.0, 24.0, 36.0]
@@ -880,6 +914,16 @@ func _build_player_benches() -> void:
 	benches_root.name = "PlayerBenches"
 	add_child(benches_root)
 
+	var bench_col_body := StaticBody3D.new()
+	bench_col_body.name = "BenchesColliders"
+	bench_col_body.collision_layer = 1
+	bench_col_body.collision_mask = 7
+	var bench_pmat := PhysicsMaterial.new()
+	bench_pmat.friction = 0.25
+	bench_pmat.bounce = 0.40
+	bench_col_body.physics_material_override = bench_pmat
+	benches_root.add_child(bench_col_body)
+
 	var hw := GameConfig.RINK_HALF_WIDTH
 	var bench_depth := 2.7
 	var floor_mat := GameConfig.make_bubbly_material(Color(0.24, 0.30, 0.40), 0.18, 0.55)
@@ -938,6 +982,13 @@ func _build_player_benches() -> void:
 		back_glass.position = Vector3(-hw - 0.35 - bench_depth, 2.28, z_mid)
 		benches_root.add_child(back_glass)
 
+		var bw_col := CollisionShape3D.new()
+		var bw_cbox := BoxShape3D.new()
+		bw_cbox.size = Vector3(0.32, 3.25, z_len)
+		bw_col.shape = bw_cbox
+		bw_col.position = Vector3(-hw - 0.35 - bench_depth, 1.62, z_mid)
+		bench_col_body.add_child(bw_col)
+
 		# End partition walls
 		for z_end in [z0, z1]:
 			var side_w := MeshInstance3D.new()
@@ -947,6 +998,13 @@ func _build_player_benches() -> void:
 			side_w.material_override = wall_mat
 			side_w.position = Vector3(-hw - 0.35 - bench_depth * 0.5, 0.62, z_end)
 			benches_root.add_child(side_w)
+
+			var sw_col := CollisionShape3D.new()
+			var sw_cbox := BoxShape3D.new()
+			sw_cbox.size = Vector3(bench_depth, 1.25, 0.22)
+			sw_col.shape = sw_cbox
+			sw_col.position = side_w.position
+			bench_col_body.add_child(sw_col)
 
 		# Cute backup bean teammates watching from the bench!
 		if _shared_spectator_mesh == null:
@@ -1336,6 +1394,16 @@ func _build_stands_and_spectators() -> void:
 	var spec_blue_mat := GameConfig.make_bubbly_material(GameConfig.TEAM_COLORS[0], 0.35, 0.35)
 	var spec_coral_mat := GameConfig.make_bubbly_material(GameConfig.TEAM_COLORS[1], 0.35, 0.35)
 
+	var stands_col_body := StaticBody3D.new()
+	stands_col_body.name = "StandsColliders"
+	stands_col_body.collision_layer = 1
+	stands_col_body.collision_mask = 7
+	var stands_pmat := PhysicsMaterial.new()
+	stands_pmat.friction = 0.30
+	stands_pmat.bounce = 0.38
+	stands_col_body.physics_material_override = stands_pmat
+	stands.add_child(stands_col_body)
+
 	for side in [-1.0, 1.0]:
 		var bench_offset := 2.6 if side < 0.0 else 0.0
 		var team_fan_mat := spec_blue_mat if side < 0.0 else spec_coral_mat
@@ -1345,6 +1413,13 @@ func _build_stands_and_spectators() -> void:
 			bench.material_override = tier_mats[tier]
 			bench.position = Vector3(side * (GameConfig.RINK_HALF_WIDTH + 3.4 + bench_offset + float(tier) * 2.2), 0.5 + float(tier) * 0.95, 0.0)
 			stands.add_child(bench)
+
+			var b_col := CollisionShape3D.new()
+			var b_cbox := BoxShape3D.new()
+			b_cbox.size = Vector3(2.4, 0.85, stand_len)
+			b_col.shape = b_cbox
+			b_col.position = bench.position
+			stands_col_body.add_child(b_col)
 
 			# Cute cheering bean spectators along each tier
 			for k in range(spec_count):

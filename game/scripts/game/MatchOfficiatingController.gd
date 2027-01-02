@@ -264,6 +264,7 @@ func call_penalty(infraction_type: String, offender: PlayerController, is_manual
 	if mc.hud != null:
 		var pen_tag := "AUTO PENALTY • %s" % infraction_type if is_auto_missed else ("MANUAL PENALTY • %s" % infraction_type if is_manual else "PENALTY • %s" % infraction_type)
 		mc.hud.add_kill_feed_entry("REFEREE", GameConfig.TEAM_REFEREE, offender.display_name, offender.team, pen_tag)
+	mc._broadcast_event("stoppage", {"reason": "%s — %s" % [infraction_type, offender.display_name.to_upper()], "label": spot_lbl, "pen": true})
 	return true
 
 

@@ -7,7 +7,8 @@ const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const MAX_ACTIVE_PLAYERS = 14; // 5v5 skaters (10) + 2 Goalies + 2 Referees
 const MAX_PLAYERS_PER_ROOM = 64; // 14 active players + anyone who wants to spectate!
 const MAX_ROOMS = 250;
-const HEARTBEAT_MS = 25000;
+const HEARTBEAT_MS = 30000;
+const MAX_MISSED_HEARTBEATS = 2;
 
 function getRoomTeamSize(room) {
   const raw = Number(room.settings && room.settings.team_size);
@@ -240,14 +241,18 @@ function createRelayServer() {
 
   wss.on('connection', (ws) => {
     ws.isAlive = true;
+    ws.missedPings = 0;
     ws._roomCode = null;
     ws._peerId = null;
 
     ws.on('pong', () => {
       ws.isAlive = true;
+      ws.missedPings = 0;
     });
 
     ws.on('message', (rawBuf) => {
+      ws.isAlive = true;
+      ws.missedPings = 0;
       let msg;
       try {
         msg = JSON.parse(rawBuf.toString('utf8'));
@@ -271,11 +276,13 @@ function createRelayServer() {
           }
           const code = generateRoomCode(rooms);
           const name = sanitizeName(msg.name);
+          const appVersion = typeof msg.version === 'string' ? msg.version.trim().slice(0, 80) : '';
           const room = {
             code,
             hostId: 1,
             nextPeerId: 2,
             maxPlayers: MAX_PLAYERS_PER_ROOM,
+            appVersion,
             inMatch: false,
             settings: typeof msg.settings === 'object' && msg.settings !== null ? msg.settings : {},
             peers: new Map(),
@@ -314,6 +321,15 @@ function createRelayServer() {
           }
           if (room.peers.size >= room.maxPlayers) {
             safeSend(ws, { type: 'error', code: 'room_full', message: 'Room is full' });
+            return;
+          }
+          const clientVersion = typeof msg.version === 'string' ? msg.version.trim().slice(0, 80) : '';
+          if (room.appVersion && clientVersion !== room.appVersion) {
+            safeSend(ws, {
+              type: 'error',
+              code: 'version_mismatch',
+              message: `Version mismatch! Host is on ${room.appVersion}, you are on ${clientVersion || 'unknown'}. Please update to join.`,
+            });
             return;
           }
 
@@ -497,6 +513,23 @@ function createRelayServer() {
           break;
         }
 
+        case 'close_room': {
+          const room = ws._roomCode ? rooms.get(ws._roomCode) : null;
+          if (!room || ws._peerId !== room.hostId) return;
+          const reason = typeof msg.reason === 'string' && msg.reason.trim() ? msg.reason.trim() : 'Host closed the match.';
+          const peersSnapshot = Array.from(room.peers.values());
+          rooms.delete(room.code);
+          for (const peer of peersSnapshot) {
+            peer.ws._roomCode = null;
+            peer.ws._peerId = null;
+            if (peer.peerId !== room.hostId) {
+              safeSend(peer.ws, { type: 'room_closed', reason });
+            }
+          }
+          safeSend(ws, { type: 'left_room' });
+          break;
+        }
+
         case 'leave_room': {
           removePeer(ws);
           safeSend(ws, { type: 'left_room' });
@@ -520,9 +553,14 @@ function createRelayServer() {
   const heartbeat = setInterval(() => {
     for (const ws of wss.clients) {
       if (!ws.isAlive) {
-        removePeer(ws);
-        ws.terminate();
-        continue;
+        ws.missedPings = (ws.missedPings || 0) + 1;
+        if (ws.missedPings >= MAX_MISSED_HEARTBEATS) {
+          removePeer(ws);
+          ws.terminate();
+          continue;
+        }
+      } else {
+        ws.missedPings = 0;
       }
       ws.isAlive = false;
       ws.ping();

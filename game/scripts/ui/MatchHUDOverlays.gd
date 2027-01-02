@@ -252,7 +252,7 @@ func build_pause_menu() -> void:
 	UIStyle.style_button(menu_btn, Color(1.0, 0.42, 0.54))
 	menu_btn.pressed.connect(func() -> void:
 		SoundSynth.play_sfx("ui_pop")
-		hud.menu_requested.emit()
+		request_main_menu_with_confirm()
 	)
 	vb.add_child(menu_btn)
 
@@ -712,9 +712,82 @@ func build_game_over_overlay() -> void:
 	UIStyle.style_button(menu_btn, Color(1.0, 0.42, 0.54))
 	menu_btn.pressed.connect(func() -> void:
 		SoundSynth.play_sfx("ui_pop")
-		hud.menu_requested.emit()
+		request_main_menu_with_confirm()
 	)
 	btn_row.add_child(menu_btn)
+
+
+var _host_exit_confirm_panel: ColorRect = null
+
+
+func request_main_menu_with_confirm() -> void:
+	if not (NetworkManager.is_host and NetworkManager.is_online):
+		hud.menu_requested.emit()
+		return
+	show_host_exit_confirm()
+
+
+func show_host_exit_confirm() -> void:
+	if _host_exit_confirm_panel == null or not is_instance_valid(_host_exit_confirm_panel):
+		_host_exit_confirm_panel = ColorRect.new()
+		_host_exit_confirm_panel.name = "HostExitConfirmOverlay"
+		_host_exit_confirm_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_host_exit_confirm_panel.color = Color(0.06, 0.10, 0.18, 0.72)
+		_host_exit_confirm_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+		hud.add_child(_host_exit_confirm_panel)
+
+		var cc := CenterContainer.new()
+		cc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_host_exit_confirm_panel.add_child(cc)
+
+		var card := PanelContainer.new()
+		card.custom_minimum_size = Vector2(460, 0)
+		card.add_theme_stylebox_override("panel", UIStyle.make_panel(Color(0.98, 0.99, 1.0, 0.98), Color(1.0, 0.36, 0.46), 24, 5))
+		cc.add_child(card)
+
+		var vb := VBoxContainer.new()
+		vb.add_theme_constant_override("separation", 14)
+		card.add_child(vb)
+
+		var hdr := UIStyle.make_heading("CLOSE MATCH FOR EVERYONE?", 24, Color(0.92, 0.24, 0.36))
+		hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		vb.add_child(hdr)
+
+		var body := Label.new()
+		body.text = "You are the match host. Returning to the Main Menu will close this match and disconnect all players."
+		body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		body.add_theme_font_size_override("font_size", 15)
+		body.add_theme_color_override("font_color", Color(0.20, 0.30, 0.44))
+		vb.add_child(body)
+
+		var btn_hb := HBoxContainer.new()
+		btn_hb.add_theme_constant_override("separation", 12)
+		vb.add_child(btn_hb)
+
+		var cancel_btn := Button.new()
+		cancel_btn.text = "CANCEL"
+		cancel_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		UIStyle.style_button(cancel_btn, Color(0.50, 0.60, 0.74), Color.WHITE, 15)
+		cancel_btn.pressed.connect(func() -> void:
+			SoundSynth.play_sfx("ui_pop", -3.0, 0.92)
+			_host_exit_confirm_panel.visible = false
+		)
+		btn_hb.add_child(cancel_btn)
+
+		var confirm_btn := Button.new()
+		confirm_btn.text = "CLOSE MATCH & EXIT"
+		confirm_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		UIStyle.style_button(confirm_btn, Color(0.95, 0.28, 0.38), Color.WHITE, 15)
+		confirm_btn.pressed.connect(func() -> void:
+			SoundSynth.play_sfx("ui_pop", -2.0, 0.85)
+			_host_exit_confirm_panel.visible = false
+			hud.menu_requested.emit()
+		)
+		btn_hb.add_child(confirm_btn)
+
+	_host_exit_confirm_panel.visible = true
+	_host_exit_confirm_panel.move_to_front()
 
 
 func populate_postgame_stats(summary: Dictionary) -> void:

@@ -24,10 +24,47 @@ func _run_checks() -> void:
 	await process_frame
 	print("[OK] Main.tscn instantiated and MainMenu active")
 
-	# 2. Switch to LobbyUI and verify
+	# 2. Switch to LobbyUI and verify Start Match button fits within viewport bounds + Referees column assignment
+	net.call("start_offline_session")
 	main_node.call("show_lobby")
 	await process_frame
-	print("[OK] LobbyUI instantiated")
+	await process_frame
+	var lobby_view: Control = main_node.get("_current_view") as Control
+	var lobby_start_btn: Button = lobby_view.get("_start_btn") as Button if lobby_view != null else null
+	var vp_size: Vector2 = root.get_visible_rect().size
+	var rules_panel: Control = lobby_view.find_child("MatchRulesPanel", true, false) as Control if lobby_view != null else null
+	if lobby_start_btn == null or lobby_start_btn.get_global_rect().end.y > vp_size.y + 1.0:
+		push_error("LobbyUI Start Match button is cut off below viewport (btn_end_y=%.1f, vp_h=%.1f)" % [lobby_start_btn.get_global_rect().end.y if lobby_start_btn != null else -1.0, vp_size.y])
+		quit(28)
+		return
+	if rules_panel == null or rules_panel.get_global_rect().end.x > vp_size.x + 1.0:
+		push_error("LobbyUI Match Rules panel is cut off horizontally (rules_end_x=%.1f, vp_w=%.1f)" % [rules_panel.get_global_rect().end.x if rules_panel != null else -1.0, vp_size.x])
+		quit(32)
+		return
+	var ref_col: Control = lobby_view.get("_ref_column") as Control
+	var ref_list: VBoxContainer = lobby_view.get("_ref_list") as VBoxContainer
+	if ref_col == null or not ref_col.visible or ref_list == null:
+		push_error("Expected visible Referees column in LobbyUI when refs are enabled")
+		quit(29)
+		return
+	if not bool(net.call("host_assign_ref", int(net.get("local_peer_id")), true)):
+		push_error("Expected host_assign_ref(local_peer_id, true) to succeed")
+		quit(30)
+		return
+	await process_frame
+	var moved_to_ref_col := false
+	for child in ref_list.get_children():
+		if child is PanelContainer:
+			moved_to_ref_col = true
+			break
+	if not moved_to_ref_col or int((net.call("get_local_player_entry") as Dictionary).get("team", -1)) != int(cfg.get("TEAM_REFEREE")):
+		push_error("Expected player to move into Referees column when assigned as ref")
+		quit(31)
+		return
+	# Restore to Blue team before launching default 3v3 skater match
+	net.call("set_local_meta", int(cfg.get("TEAM_BLUE")), true, 0, false)
+	await process_frame
+	print("[OK] LobbyUI instantiated (Start Match visible at y=%.0f/%.0f, Match Rules x=%.0f/%.0f, Make Ref moves player to Referees column)" % [lobby_start_btn.get_global_rect().end.y, vp_size.y, rules_panel.get_global_rect().end.x, vp_size.x])
 
 	# 3. Launch offline default 3v3 + goalies MatchController
 	net.call("start_offline_session")

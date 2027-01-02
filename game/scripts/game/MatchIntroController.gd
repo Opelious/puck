@@ -4,10 +4,32 @@ extends RefCounted
 # Pre-match broadcast intro sequence: team/official skate-outs, stage banners, and camera choreography.
 
 var mc
+var _user_looking: bool = false
+var _free_yaw: float = 0.0
+var _free_pitch: float = -0.18
 
 
 func _init(controller) -> void:
 	mc = controller
+
+
+func handle_intro_input(event: InputEvent) -> bool:
+	if not mc._intro_active or mc.phase != mc.Phase.INTRO or mc._is_paused:
+		return false
+	if event is InputEventMouseMotion:
+		if DisplayServer.get_name() != "headless" and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			var mm := event as InputEventMouseMotion
+			if not _user_looking and mc.intro_camera != null:
+				var fwd: Vector3 = -mc.intro_camera.global_transform.basis.z
+				_free_yaw = atan2(-fwd.x, -fwd.z)
+				_free_pitch = clampf(asin(clampf(fwd.y, -0.98, 0.98)), -1.30, 1.30)
+			_user_looking = true
+			var sens := 0.0024 * GameConfig.mouse_sensitivity
+			var y_sign := 1.0 if GameConfig.invert_y else -1.0
+			_free_yaw -= mm.relative.x * sens
+			_free_pitch = clampf(_free_pitch + mm.relative.y * sens * y_sign, -1.30, 1.30)
+			return true
+	return false
 
 
 func start_match_intro() -> void:
@@ -15,6 +37,9 @@ func start_match_intro() -> void:
 	mc._intro_active = true
 	mc._intro_elapsed = 0.0
 	mc._intro_stage = -1
+	_user_looking = false
+	_free_yaw = 0.0
+	_free_pitch = -0.18
 	mc._intro_targets.clear()
 	mc._last_skate_pos.clear()
 
@@ -88,6 +113,7 @@ func skip_match_intro(broadcast: bool = true) -> void:
 	if not mc._intro_active:
 		return
 	mc._intro_active = false
+	_user_looking = false
 	mc._intro_targets.clear()
 	mc._last_skate_pos.clear()
 
@@ -238,8 +264,26 @@ func step_match_intro(delta: float) -> void:
 	# Stamp real skate blade trails as teams & officials glide out onto the ice!
 	mc._step_skate_trails(mc._skaters_cache)
 
-	# Smooth broadcast camera choreography across all 4 stages
+	# Smooth broadcast camera choreography across all 4 stages, with free mouse/stick look-around!
 	if mc.intro_camera != null:
+		# Poll controller right stick for free look during intro
+		var joy_dev := GameConfig.get_active_joy_device()
+		if joy_dev >= 0 and not mc._is_paused:
+			var rx := Input.get_joy_axis(joy_dev, JOY_AXIS_RIGHT_X)
+			var ry := Input.get_joy_axis(joy_dev, JOY_AXIS_RIGHT_Y)
+			var dz := GameConfig.controller_deadzone
+			if absf(rx) > dz or absf(ry) > dz:
+				if not _user_looking:
+					var cur_fwd: Vector3 = -mc.intro_camera.global_transform.basis.z
+					_free_yaw = atan2(-cur_fwd.x, -cur_fwd.z)
+					_free_pitch = clampf(asin(clampf(cur_fwd.y, -0.98, 0.98)), -1.30, 1.30)
+				_user_looking = true
+				if absf(rx) > dz:
+					_free_yaw -= rx * delta * 2.2
+				if absf(ry) > dz:
+					var ys := 1.0 if GameConfig.invert_y else -1.0
+					_free_pitch = clampf(_free_pitch + ry * delta * 1.9 * ys, -1.30, 1.30)
+
 		var cam_pos := Vector3.ZERO
 		var cam_look := Vector3.ZERO
 		if mc._intro_stage == 0:
@@ -265,4 +309,9 @@ func step_match_intro(delta: float) -> void:
 			var ref_pos: Vector3 = mc.referee.global_position if (mc.referee != null and is_instance_valid(mc.referee)) else Vector3.ZERO
 			cam_pos = Vector3(lerpf(9.5, -5.2, u), lerpf(4.2, 2.7, u), lerpf(-7.8, -5.5, u))
 			cam_look = ref_pos + Vector3(0.0, 1.15, 0.0)
-		mc.intro_camera.look_at_from_position(cam_pos, cam_look, Vector3.UP)
+
+		if _user_looking:
+			mc.intro_camera.global_position = cam_pos
+			mc.intro_camera.global_transform.basis = Basis.from_euler(Vector3(_free_pitch, _free_yaw, 0.0), EULER_ORDER_YXZ)
+		else:
+			mc.intro_camera.look_at_from_position(cam_pos, cam_look, Vector3.UP)

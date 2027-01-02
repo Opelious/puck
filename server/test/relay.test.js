@@ -94,6 +94,33 @@ test('PUCK POP! relay server handles rooms, joining, relaying, ping, and cleanup
     guest.close();
     await new Promise((r) => setTimeout(r, 100));
     assert.equal(rooms.size, 0);
+
+    // Host close_room disconnects all guests and deletes room immediately + version mismatch rejection
+    const host2 = await connectWs(wsUrl);
+    host2.send(JSON.stringify({ type: 'create_room', name: 'HostTwo', version: 'v0.2.1', settings: {} }));
+    const created2 = await host2.nextMessage();
+    const badGuest = await connectWs(wsUrl);
+    badGuest.send(JSON.stringify({ type: 'join_room', code: created2.code, name: 'OldClient', version: 'v0.1.0' }));
+    const mismatchMsg = await badGuest.nextMessage();
+    assert.equal(mismatchMsg.type, 'error');
+    assert.equal(mismatchMsg.code, 'version_mismatch');
+    badGuest.close();
+
+    const guest2 = await connectWs(wsUrl);
+    guest2.send(JSON.stringify({ type: 'join_room', code: created2.code, name: 'GuestTwo', version: 'v0.2.1' }));
+    await guest2.nextMessage();
+    await host2.nextMessage();
+
+    host2.send(JSON.stringify({ type: 'close_room', reason: 'Host closed the match.' }));
+    const closedMsg = await guest2.nextMessage();
+    assert.equal(closedMsg.type, 'room_closed');
+    assert.equal(closedMsg.reason, 'Host closed the match.');
+    const leftMsg = await host2.nextMessage();
+    assert.equal(leftMsg.type, 'left_room');
+    assert.equal(rooms.size, 0);
+
+    host2.close();
+    guest2.close();
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

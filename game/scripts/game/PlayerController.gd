@@ -118,6 +118,7 @@ var live_warning_timer: float = 0.0
 var live_warning_text: String = ""
 var warned_caution_timer: float = 0.0 # Effective ref warning makes bots play cleaner briefly
 var recent_rough_timer: float = 0.0 # Tracks recent checks/trips so ref can proactively warn rough play
+var faceoff_check_grace_timer: float = 0.0 # Prevents immediate poke/body checks right after a faceoff draw
 var _celly_cd: float = 0.0
 
 # Input state (populated by local keyboard/mouse, BotAI, or remote peer network input)
@@ -161,6 +162,13 @@ var _net_pos: Vector3 = Vector3.ZERO
 var _net_yaw: float = 0.0
 var _net_stick: Vector2 = Vector2(0.36, 0.0)
 var _net_charge: float = 0.0
+# Latched one-shot client inputs so 30Hz network sends never drop 60Hz triggers (shots, pokes, checks, drop passes!)
+var _net_pending_release_shot: bool = false
+var _net_pending_dash: bool = false
+var _net_pending_poke: bool = false
+var _net_pending_drop_pass: bool = false
+var _net_pending_goalie_dive: bool = false
+var _net_pending_cover_puck: bool = false
 
 
 func _ready() -> void:
@@ -654,6 +662,21 @@ func poll_local_input(delta: float, puck: PuckController = null, all_skaters: Ar
 				input_poke = false
 				input_drop_pass = false
 
+	# Latch one-shot actions for non-authoritative clients until serialized & sent to the host!
+	if not is_authoritative:
+		if input_release_shot:
+			_net_pending_release_shot = true
+		if input_dash:
+			_net_pending_dash = true
+		if input_poke:
+			_net_pending_poke = true
+		if input_drop_pass:
+			_net_pending_drop_pass = true
+		if input_goalie_dive:
+			_net_pending_goalie_dive = true
+		if input_cover_puck:
+			_net_pending_cover_puck = true
+
 	if not Input.is_action_pressed("free_stick"):
 		# Gently recenter stick reach toward comfy forehand when not dangling
 		input_stick_offset.y = lerpf(input_stick_offset.y, 0.02, clampf(delta * 4.5, 0.0, 1.0))
@@ -704,6 +727,8 @@ func step_simulation(delta: float, puck: PuckController, all_skaters: Array) -> 
 		warned_caution_timer = maxf(0.0, warned_caution_timer - delta)
 	if recent_rough_timer > 0.0:
 		recent_rough_timer = maxf(0.0, recent_rough_timer - delta)
+	if faceoff_check_grace_timer > 0.0:
+		faceoff_check_grace_timer = maxf(0.0, faceoff_check_grace_timer - delta)
 	if _celly_timer > 0.0:
 		_celly_timer = maxf(0.0, _celly_timer - delta)
 		if _celly_timer <= 0.0:
@@ -820,7 +845,7 @@ func step_simulation(delta: float, puck: PuckController, all_skaters: Array) -> 
 				SoundSynth.play_sfx_3d("turbo_channel", global_position, -3.5, 1.05, 18.0, 4.5)
 				if is_local_human:
 					GameConfig.rumble(0.22, 0.20, 0.10)
-		elif stamina >= CHECK_COST:
+		elif faceoff_check_grace_timer <= 0.0 and stamina >= CHECK_COST:
 			stamina = maxf(0.0, stamina - CHECK_COST)
 			dash_timer = DASH_DURATION
 			_turbo_regen_cd = TURBO_REGEN_DELAY
@@ -1018,8 +1043,8 @@ func step_simulation(delta: float, puck: PuckController, all_skaters: Array) -> 
 	var pre_slide_vel := velocity
 	move_and_slide()
 
-	# Body-check collision detection (during Check lunge OR full-speed Turbo collision!)
-	if not in_stoppage_setup and (dash_timer > 0.0 or (turbo_active and Vector2(pre_slide_vel.x, pre_slide_vel.z).length() > 10.2)):
+	# Body-check collision detection (during Check lunge OR full-speed Turbo collision; suppressed during post-faceoff grace!)
+	if not in_stoppage_setup and faceoff_check_grace_timer <= 0.0 and (dash_timer > 0.0 or (turbo_active and Vector2(pre_slide_vel.x, pre_slide_vel.z).length() > 10.2)):
 		_check_body_checks(all_skaters, puck, pre_slide_vel)
 
 	# Step 3D Hockey Stick & Puck interaction (holding/pressing Turbo boosts shot charge & shot power!)
@@ -1042,7 +1067,7 @@ func step_simulation(delta: float, puck: PuckController, all_skaters: Array) -> 
 			look_pitch,
 			input_charging,
 			input_release_shot,
-			input_poke,
+			input_poke and faceoff_check_grace_timer <= 0.0,
 			aim_fwd,
 			not in_stoppage_setup,
 			shot_turbo_on,
@@ -1865,7 +1890,23 @@ func apply_remote_input(data: Dictionary) -> void:
 		input_cover_puck = true
 
 
+func has_pending_network_action() -> bool:
+	return _net_pending_release_shot or _net_pending_dash or _net_pending_poke or _net_pending_drop_pass or _net_pending_goalie_dive or _net_pending_cover_puck
+
+
 func serialize_input_packet() -> Dictionary:
+	var rs := input_release_shot or _net_pending_release_shot
+	var d := input_dash or _net_pending_dash
+	var p := input_poke or _net_pending_poke
+	var dp := input_drop_pass or _net_pending_drop_pass
+	var gd := input_goalie_dive or _net_pending_goalie_dive
+	var cp := input_cover_puck or _net_pending_cover_puck
+	_net_pending_release_shot = false
+	_net_pending_dash = false
+	_net_pending_poke = false
+	_net_pending_drop_pass = false
+	_net_pending_goalie_dive = false
+	_net_pending_cover_puck = false
 	return {
 		"mx": snappedf(input_move.x, 0.01),
 		"my": snappedf(input_move.y, 0.01),
@@ -1875,22 +1916,25 @@ func serialize_input_packet() -> Dictionary:
 		"sy": snappedf(input_stick_offset.y, 0.01),
 		"ah": input_aim_high,
 		"c": input_charging,
-		"rs": input_release_shot,
-		"d": input_dash,
+		"rs": rs,
+		"d": d,
 		"tb": input_turbo,
-		"p": input_poke,
-		"dp": input_drop_pass,
-		"gd": input_goalie_dive,
-		"cp": input_cover_puck,
+		"p": p,
+		"dp": dp,
+		"gd": gd,
+		"cp": cp,
 	}
 
 
-func apply_network_snapshot(pos: Vector3, yaw: float, st_off: Vector2, chg: float, exhausted: bool = false) -> void:
+func apply_network_snapshot(pos: Vector3, yaw: float, st_off: Vector2, chg: float, exhausted: bool = false, net_stamina: float = -1.0, net_turbo: bool = false) -> void:
 	_net_pos = pos
 	_net_yaw = yaw
 	_net_stick = st_off
 	_net_charge = chg
 	_net_exhausted = exhausted
+	if net_stamina >= 0.0:
+		stamina = net_stamina
+		turbo_active = net_turbo
 
 
 func _build_snow_particles() -> void:

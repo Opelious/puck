@@ -127,7 +127,7 @@ func show_lobby() -> void:
 		show_match()
 	)
 	lobby.leave_requested.connect(func() -> void:
-		NetworkManager.leave_room()
+		NetworkManager.leave_room(NetworkManager.is_host)
 		show_main_menu()
 	)
 
@@ -146,7 +146,7 @@ func show_match() -> void:
 		show_lobby()
 	)
 	mc.return_to_menu_requested.connect(func() -> void:
-		NetworkManager.leave_room()
+		NetworkManager.leave_room(NetworkManager.is_host)
 		show_main_menu()
 	)
 
@@ -159,4 +159,8 @@ func _on_room_ready(_code: String, _peer_id: int, _is_host: bool) -> void:
 
 
 func _on_network_disconnected() -> void:
-	show_main_menu("Disconnected from LAN room." if NetworkManager.last_was_lan else "Disconnected from online room.")
+	var reason := NetworkManager.last_disconnect_reason
+	NetworkManager.last_disconnect_reason = ""
+	if reason.is_empty():
+		reason = "Disconnected from LAN room." if NetworkManager.last_was_lan else "Disconnected from online room."
+	show_main_menu(reason)

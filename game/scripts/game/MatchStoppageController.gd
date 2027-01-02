@@ -309,8 +309,37 @@ func is_skater_cherry_picking(pc: PlayerController, spot: Vector3) -> bool:
 		return false
 	# Real Hockey Rule 76: No skater may cross the faceoff line onto the opponent's offensive side before the drop!
 	if pc.team == GameConfig.TEAM_BLUE:
-		return pc.global_position.z > spot.z + 1.05
-	return pc.global_position.z < spot.z - 1.05
+		return pc.global_position.z > spot.z + 0.25
+	return pc.global_position.z < spot.z - 0.25
+
+
+func check_countdown_faceoff_line_violations(skater_list: Array) -> void:
+	if mc.phase != mc.Phase.COUNTDOWN or mc._faceoff_dropping or mc.is_free_skate or mc.is_training_mode:
+		return
+	var spot: Vector3 = mc._current_faceoff_spot
+	for s in skater_list:
+		var pc := s as PlayerController
+		if pc == null or not is_instance_valid(pc) or pc.is_goalie or pc.in_penalty_box or pc.penalty_state == 1:
+			continue
+		if pc == mc._faceoff_blue_center or pc == mc._faceoff_coral_center:
+			continue
+		if not is_skater_cherry_picking(pc, spot):
+			continue
+		# Pull encroaching skater cleanly back behind the faceoff line so they cannot jump the draw!
+		var legal_z := spot.z - 1.35 if pc.team == GameConfig.TEAM_BLUE else spot.z + 1.35
+		pc.global_position.z = legal_z
+		pc.velocity.z = -3.0 if pc.team == GameConfig.TEAM_BLUE else 3.0
+		pc.reset_physics_interpolation()
+		if not mc.penalties_enabled:
+			continue
+		var viol := {"kind": "OFFSIDE_LINE", "label": "FACEOFF LINE VIOLATION", "severe": true}
+		var team_warns := int(mc._faceoff_warnings.get(pc.team, 0))
+		if team_warns >= 1:
+			mc.call_penalty("FACEOFF VIOLATION", pc, false, false, false)
+			return
+		issue_faceoff_warning(pc, viol, false)
+		mc._phase_timer = maxf(mc._phase_timer, 1.35)
+		return
 
 
 func get_faceoff_violation_for_skater(pc: PlayerController, spot: Vector3, is_center_slot: bool) -> Dictionary:

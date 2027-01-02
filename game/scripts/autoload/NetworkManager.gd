@@ -14,6 +14,7 @@ const LAN_DISCOVERY_PORT := 7778
 var is_online: bool = false
 var is_lan: bool = false
 var last_was_lan: bool = false
+var last_disconnect_reason: String = ""
 var is_host: bool = true
 var local_peer_id: int = 1
 var host_peer_id: int = 1
@@ -28,6 +29,7 @@ var _socket: WebSocketPeer = null
 var _pending_action: Dictionary = {}
 var _was_open: bool = false
 var _ping_timer: float = 0.0
+var _online_role_overrides: Dictionary = {} # peer_id -> {"team": int, "isGoalie": bool} (compat fallback for older relay servers)
 
 # Built-in LAN/Wi-Fi WebSocket host & UDP auto-discovery (no cloud relay or internet required!)
 var _lan_server: TCPServer = null
@@ -84,6 +86,8 @@ func _process(delta: float) -> void:
 				_send_raw({"type": "ping", "t": Time.get_ticks_msec()})
 
 		WebSocketPeer.STATE_CLOSED:
+			var close_code := _socket.get_close_code()
+			var close_reason := _socket.get_close_reason()
 			var was_online := is_online
 			var was_lan := is_lan
 			last_was_lan = was_lan
@@ -96,6 +100,12 @@ func _process(delta: float) -> void:
 				else:
 					connection_error.emit("Could not connect to relay server. Check URL or internet connection.")
 			elif was_online:
+				if last_disconnect_reason.is_empty() and close_code > 0 and close_code != 1000:
+					last_disconnect_reason = "Disconnected from %s room (code %d%s)." % [
+						"LAN" if was_lan else "online",
+						close_code,
+						(": " + close_reason) if not close_reason.is_empty() else ""
+					]
 				disconnected.emit()
 
 
@@ -137,6 +147,7 @@ func host_online_room(player_name: String, settings: Dictionary) -> void:
 	_connect_and_send(GameConfig.relay_url.strip_edges(), false, {
 		"type": "create_room",
 		"name": player_name,
+		"version": GameConfig.get_network_version(),
 		"settings": settings.duplicate(true),
 	})
 
@@ -151,6 +162,7 @@ func join_online_room(code: String, player_name: String) -> void:
 		"type": "join_room",
 		"code": clean_code,
 		"name": player_name,
+		"version": GameConfig.get_network_version(),
 	})
 
 
@@ -239,6 +251,7 @@ func join_lan_room(address: String, player_name: String, default_port: int = DEF
 		"type": "join_room",
 		"code": host_ip if target_port == DEFAULT_LAN_PORT else ("%s:%d" % [host_ip, target_port]),
 		"name": player_name.strip_edges() if not player_name.strip_edges().is_empty() else "Skater",
+		"version": GameConfig.get_network_version(),
 	})
 
 
@@ -266,8 +279,14 @@ func get_discovered_lan_games() -> Array:
 	return out
 
 
-func leave_room() -> void:
+func leave_room(close_for_all: bool = false) -> void:
+	last_disconnect_reason = ""
 	if _lan_server != null:
+		if close_for_all or is_host:
+			_lan_broadcast({
+				"type": "room_closed",
+				"reason": "Host closed the match.",
+			})
 		_cleanup_lan_host()
 		is_online = false
 		is_lan = false
@@ -277,8 +296,13 @@ func leave_room() -> void:
 		ping_ms = 0
 		return
 	if _socket != null and _socket.get_ready_state() == WebSocketPeer.STATE_OPEN:
-		_send_raw({"type": "leave_room"})
-		_socket.close(1000, "Leaving room")
+		if close_for_all and is_host:
+			# Broadcast host_closed via relay (backwards-compatible) AND close_room on updated relay servers!
+			_send_raw({"type": "relay", "to": 0, "payload": {"t": "host_closed"}})
+			_send_raw({"type": "close_room", "reason": "Host closed the match."})
+		else:
+			_send_raw({"type": "leave_room"})
+		_socket.close(1000, "Host closed room" if (close_for_all and is_host) else "Leaving room")
 	_cleanup_socket()
 
 
@@ -371,11 +395,22 @@ func host_assign_ref(target_peer_id: int, assign_as_ref: bool = true) -> bool:
 		return false
 	if _lan_server != null:
 		return _lan_host_assign_ref(target_peer_id, assign_as_ref)
-	_send_raw({
-		"type": "assign_ref",
-		"targetPeerId": target_peer_id,
-		"assign": assign_as_ref,
-	})
+	if assign_as_ref:
+		_online_role_overrides[target_peer_id] = {"team": GameConfig.TEAM_REFEREE, "isGoalie": false}
+		_send_raw({"type": "relay", "to": 0, "payload": {"t": "role_override", "pid": target_peer_id, "team": GameConfig.TEAM_REFEREE, "g": false}})
+	else:
+		_online_role_overrides.erase(target_peer_id)
+		_send_raw({"type": "relay", "to": 0, "payload": {"t": "role_override_clear", "pid": target_peer_id}})
+	if target_peer_id == local_peer_id:
+		set_local_meta(target_team, true, -1, false)
+	else:
+		_send_raw({
+			"type": "assign_ref",
+			"targetPeerId": target_peer_id,
+			"assign": assign_as_ref,
+		})
+	_apply_online_role_overrides()
+	room_updated.emit(room_players, GameConfig.match_settings, room_in_match)
 	return true
 
 
@@ -407,6 +442,16 @@ func set_local_meta(team: int, ready: bool = true, color_index: int = -1, is_goa
 	if color_index >= 0:
 		msg["colorIndex"] = color_index
 	_send_raw(msg)
+	if team == GameConfig.TEAM_REFEREE or clean_goalie:
+		if can_peer_take_role(local_peer_id, team, clean_goalie, is_host):
+			_online_role_overrides[local_peer_id] = {"team": team, "isGoalie": clean_goalie}
+			_send_raw({"type": "relay", "to": 0, "payload": {"t": "role_override", "pid": local_peer_id, "team": team, "g": clean_goalie}})
+			_apply_online_role_overrides()
+			room_updated.emit(room_players, GameConfig.match_settings, room_in_match)
+	else:
+		if _online_role_overrides.has(local_peer_id):
+			_online_role_overrides.erase(local_peer_id)
+			_send_raw({"type": "relay", "to": 0, "payload": {"t": "role_override_clear", "pid": local_peer_id}})
 
 
 func update_room_settings(settings: Dictionary, in_match: bool) -> void:
@@ -449,6 +494,10 @@ func send_relay(payload: Dictionary, to_peer: int = 0) -> void:
 			_lan_send_to_peer(to_peer, msg)
 		return
 	if _socket == null or _socket.get_ready_state() != WebSocketPeer.STATE_OPEN:
+		return
+	# Drop non-critical high-rate snapshots/inputs if the outbound buffer is congested so control/event frames never starve.
+	var kind := str(payload.get("kind", ""))
+	if (kind == "snap" or kind == "inp") and _socket.get_current_outbound_buffered_amount() > 65536:
 		return
 	_send_raw({
 		"type": "relay",
@@ -516,6 +565,18 @@ func _step_lan_host(delta: float) -> void:
 				if typeof(parsed) == TYPE_DICTIONARY:
 					var msg: Dictionary = parsed
 					if str(msg.get("type", "")) == "join_room":
+						var client_ver := str(msg.get("version", "")).strip_edges()
+						var host_ver := GameConfig.get_network_version()
+						if client_ver != host_ver:
+							ws.send_text(JSON.stringify({
+								"type": "error",
+								"code": "version_mismatch",
+								"message": "Version mismatch! Host is on %s, you are on %s. Please update to join." % [host_ver, client_ver if not client_ver.is_empty() else "unknown"],
+							}))
+							ws.close(1008, "Version mismatch")
+							_lan_pending_peers.remove_at(i)
+							promoted = true
+							break
 						_lan_promote_peer(ws, str(msg.get("name", "Skater")))
 						_lan_pending_peers.remove_at(i)
 						promoted = true
@@ -846,6 +907,7 @@ func _handle_message(text: String) -> void:
 				is_host = (local_peer_id == host_peer_id)
 			if msg.has("players"):
 				room_players = msg.get("players", [])
+				_apply_online_role_overrides()
 			if msg.has("settings") and typeof(msg["settings"]) == TYPE_DICTIONARY:
 				for k in msg["settings"].keys():
 					GameConfig.match_settings[k] = msg["settings"][k]
@@ -856,23 +918,81 @@ func _handle_message(text: String) -> void:
 		"peer_left":
 			host_peer_id = int(msg.get("newHostId", host_peer_id))
 			is_host = (local_peer_id == host_peer_id)
+			if msg.has("peerId"):
+				_online_role_overrides.erase(int(msg.get("peerId", -1)))
 			room_players = msg.get("players", [])
+			_apply_online_role_overrides()
 			room_updated.emit(room_players, GameConfig.match_settings, room_in_match)
 
 		"relay":
 			var from_peer := int(msg.get("from", 0))
 			var payload: Variant = msg.get("payload", {})
 			if typeof(payload) == TYPE_DICTIONARY:
+				var pdict: Dictionary = payload
+				var ptype := str(pdict.get("t", ""))
+				if from_peer == host_peer_id and ptype == "host_closed":
+					last_was_lan = is_lan
+					last_disconnect_reason = "Host closed the match."
+					if _socket != null and _socket.get_ready_state() == WebSocketPeer.STATE_OPEN:
+						_socket.close(1000, "Host closed room")
+					_cleanup_socket()
+					disconnected.emit()
+					return
+				if ptype == "role_override":
+					var rpid := int(pdict.get("pid", -1))
+					var rteam := int(pdict.get("team", -1))
+					var rg := bool(pdict.get("g", false))
+					if rpid > 0 and rteam >= 0 and (from_peer == host_peer_id or from_peer == rpid):
+						_online_role_overrides[rpid] = {"team": rteam, "isGoalie": rg}
+						_apply_online_role_overrides()
+						room_updated.emit(room_players, GameConfig.match_settings, room_in_match)
+					return
+				if ptype == "role_override_clear":
+					var rpid := int(pdict.get("pid", -1))
+					if rpid > 0 and (from_peer == host_peer_id or from_peer == rpid):
+						_online_role_overrides.erase(rpid)
+						for p in room_players:
+							if int(p.get("peerId", -1)) == rpid and int(p.get("team", -1)) == GameConfig.TEAM_REFEREE:
+								p["team"] = GameConfig.TEAM_SPECTATOR
+								p["isGoalie"] = false
+						room_updated.emit(room_players, GameConfig.match_settings, room_in_match)
+					return
 				relay_message.emit(from_peer, payload)
 
+		"room_closed":
+			last_was_lan = is_lan
+			last_disconnect_reason = str(msg.get("reason", "Host closed the match."))
+			if _socket != null and _socket.get_ready_state() == WebSocketPeer.STATE_OPEN:
+				_socket.close(1000, "Room closed by host")
+			_cleanup_socket()
+			disconnected.emit()
+
 		"error":
-			connection_error.emit(str(msg.get("message", "Relay server error")))
+			var err_msg := str(msg.get("message", "Relay server error"))
+			if str(msg.get("code", "")) == "version_mismatch":
+				_pending_action.clear()
+				if _socket != null and _socket.get_ready_state() == WebSocketPeer.STATE_OPEN:
+					_socket.close(1000, "Version mismatch")
+				_cleanup_socket()
+			connection_error.emit(err_msg)
+
+
+func _apply_online_role_overrides() -> void:
+	if _online_role_overrides.is_empty():
+		return
+	for p in room_players:
+		var pid := int(p.get("peerId", -1))
+		if _online_role_overrides.has(pid):
+			var ov: Dictionary = _online_role_overrides[pid]
+			p["team"] = int(ov.get("team", p.get("team", 0)))
+			p["isGoalie"] = bool(ov.get("isGoalie", false))
 
 
 func _cleanup_socket() -> void:
 	_socket = null
 	_was_open = false
 	_pending_action.clear()
+	_online_role_overrides.clear()
 	is_online = false
 	is_lan = false
 	is_host = true

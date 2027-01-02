@@ -489,8 +489,22 @@ func load_settings(path: String = SETTINGS_PATH) -> bool:
 	return true
 
 
+const NET_PROTOCOL_VERSION := "0.2.1"
+
 func get_version_string() -> String:
 	return build_version_label
+
+
+func get_network_version() -> String:
+	# Canonical version token used for online & LAN room compatibility checks.
+	if FileAccess.file_exists("res://build_info.cfg"):
+		var cf := ConfigFile.new()
+		if cf.load("res://build_info.cfg") == OK:
+			var tag := str(cf.get_value("build", "tag", "")).strip_edges()
+			if not tag.is_empty():
+				return tag
+	var base_ver := str(ProjectSettings.get_setting("application/config/version", "0.2.0-dev")).strip_edges()
+	return "%s+p%s" % [base_ver, NET_PROTOCOL_VERSION]
 
 
 func _compute_build_version() -> String:

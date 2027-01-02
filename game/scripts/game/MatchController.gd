@@ -648,6 +648,8 @@ func _input(event: InputEvent) -> void:
 					training_manager.reset_current_lesson()
 					get_viewport().set_input_as_handled()
 					return
+	elif _intro_active and phase == Phase.INTRO and not _is_paused and _intro_ctrl.handle_intro_input(event):
+		get_viewport().set_input_as_handled()
 	elif _replay_active and not _is_paused:
 		if event.is_action_pressed("aim_high") or event.is_action_pressed("ui_accept"):
 			_end_goal_replay()
@@ -796,14 +798,16 @@ func _physics_process(delta: float) -> void:
 	if phase == Phase.PLAYING and not is_free_skate:
 		_record_replay_frame(delta, skater_list)
 
-	# Network sync (30 Hz)
+	# Network sync (30 Hz, plus immediate flush on one-shot client actions like shots/pokes/checks!)
 	if NetworkManager.is_online:
 		_net_send_accum += delta
-		if _net_send_accum >= 0.033:
-			_net_send_accum = 0.0
+		var urgent_client_send := (not NetworkManager.is_host) and local_player != null and is_instance_valid(local_player) and local_player.has_pending_network_action()
+		if _net_send_accum >= 0.033 or urgent_client_send:
+			if _net_send_accum >= 0.033:
+				_net_send_accum = 0.0
 			if NetworkManager.is_host:
 				_broadcast_snapshot()
-			elif local_player != null:
+			elif local_player != null and is_instance_valid(local_player):
 				NetworkManager.send_relay({
 					"kind": "inp",
 					"d": local_player.serialize_input_packet(),
@@ -931,6 +935,9 @@ func _step_match_flow(delta: float) -> void:
 	match phase:
 		Phase.COUNTDOWN:
 			if not _faceoff_dropping:
+				_stoppage_ctrl.check_countdown_faceoff_line_violations(_skaters_cache)
+				if phase != Phase.COUNTDOWN:
+					return
 				_phase_timer -= delta
 				_ref_drop_elapsed += delta
 				# Subtle visual arm telegraph right before AI ref drops the puck (puck rides cleanly in the ref's hand!)
@@ -1922,6 +1929,8 @@ func _broadcast_snapshot() -> void:
 			snappedf(s.stick.stick_offset.y if s.stick else 0.0, 0.02),
 			snappedf(s.stick.charge_amount if s.stick else 0.0, 0.02),
 			s.is_goalie_exhausted(),
+			snappedf(s.stamina, 0.02),
+			s.turbo_active,
 		])
 	NetworkManager.send_relay({
 		"kind": "snap",
@@ -1981,7 +1990,9 @@ func _on_relay_message(from_peer: int, payload: Dictionary) -> void:
 						float(row[4]),
 						Vector2(float(row[5]), float(row[6])),
 						float(row[7]),
-						bool(row[8]) if row.size() >= 9 else false
+						bool(row[8]) if row.size() >= 9 else false,
+						float(row[9]) if row.size() >= 10 else -1.0,
+						bool(row[10]) if row.size() >= 11 else false
 					)
 		blue_score = int(payload.get("bs", blue_score))
 		coral_score = int(payload.get("cs", coral_score))
@@ -2165,6 +2176,14 @@ func sync_live_roster_from_room() -> void:
 	# or being promoted/demoted as Referee by the Host — without ever resetting the live match!
 	if is_free_skate or is_training_mode:
 		return
+	# Keep simulation authority in sync if host migrated on disconnect so the match never freezes!
+	if puck != null and is_instance_valid(puck):
+		puck.is_authoritative = NetworkManager.is_host
+		if NetworkManager.is_host and not puck.held_for_faceoff:
+			puck.freeze = false
+	for s in skaters.values():
+		if is_instance_valid(s):
+			s.is_authoritative = NetworkManager.is_host
 	active_team_size = clampi(int(GameConfig.match_settings.get("team_size", 3)), 1, GameConfig.MAX_TEAM_SKATERS)
 	var fill_bots := bool(GameConfig.match_settings.get("fill_bots", true))
 	var use_goalies := bool(GameConfig.match_settings.get("goalie_bots", true))
@@ -2971,6 +2990,9 @@ func _resolve_and_execute_faceoff() -> void:
 	if not has_duel:
 		if puck != null and puck.held_for_faceoff:
 			puck.drop_for_faceoff(_current_faceoff_spot + Vector3(0.0, 1.28, 0.0))
+		for s in _skaters_cache:
+			if is_instance_valid(s):
+				(s as PlayerController).faceoff_check_grace_timer = 1.0
 		SoundSynth.play_sfx("faceoff", -1.0)
 		_broadcast_event("faceoff", {"label": _current_faceoff_label})
 		return
@@ -3053,6 +3075,16 @@ func _resolve_and_execute_faceoff() -> void:
 		# Tie / Scramble -> loose puck battle on the dot!
 		if puck != null:
 			puck.linear_velocity = Vector3(randf_range(-1.6, 1.6), 0.4, randf_range(-1.6, 1.6))
+
+	# Prevent immediate poke-checks and body-checks right after the draw so the faceoff winner keeps clean possession!
+	for s in _skaters_cache:
+		var sp := s as PlayerController
+		if sp == null or not is_instance_valid(sp):
+			continue
+		if winner_team >= 0:
+			sp.faceoff_check_grace_timer = 0.75 if sp.team == winner_team else 1.25
+		else:
+			sp.faceoff_check_grace_timer = 1.0
 
 	SoundSynth.play_sfx("faceoff", -1.0)
 	if not is_free_skate:
