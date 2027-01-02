@@ -1,0 +1,22 @@
+# Godot generated caches, exports & metadata
+game/.godot/
+game/exports/
+*.import
+*.uid
+*.translation
+
+# Large local video captures
+*.avi
+*.mp4
+*.mkv
+*.mov
+*.webm
+
+# Node dependencies & logs
+server/node_modules/
+server/npm-debug.log*
+
+# OS / editor scratch files
+.DS_Store
+Thumbs.db
+*.swp

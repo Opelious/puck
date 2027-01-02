@@ -10,9 +10,9 @@ uniform float emission_boost : hint_range(0.0, 2.0) = 0.0;
 
 void fragment() {
 	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), rim_power);
-	ALBEDO = mix(base_color.rgb, rim_color.rgb, fresnel * rim_strength * 0.65);
+	ALBEDO = mix(base_color.rgb, rim_color.rgb, fresnel * rim_strength * 0.36);
 	ROUGHNESS = roughness_val;
-	METALLIC = 0.05;
-	SPECULAR = 0.65;
-	EMISSION = base_color.rgb * emission_boost + rim_color.rgb * fresnel * rim_strength * 0.22;
+	METALLIC = 0.04;
+	SPECULAR = 0.44;
+	EMISSION = base_color.rgb * emission_boost + rim_color.rgb * fresnel * rim_strength * 0.04;
 }

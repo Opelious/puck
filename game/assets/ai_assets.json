@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "project": "Puck Pop!",
+  "conventions": {
+    "ai_asset_directory": "res://assets/ai_generated/",
+    "ai_filename_suffix": "_ai",
+    "artist_override_directory": "res://assets/art/",
+    "auto_swap_helper": "GameConfig.load_swappable_texture(asset_id, artist_path, ai_fallback_path)"
+  },
+  "assets": [
+    {
+      "id": "main_menu_logo",
+      "category": "image",
+      "provenance": "ai_generated",
+      "generator": "Nano Banana (image-generator)",
+      "current_path": "res://assets/ai_generated/puck_pop_logo_ai.png",
+      "artist_replacement_path": "res://assets/art/puck_pop_logo.png",
+      "used_in": [
+        "res://scripts/ui/MainMenu.gd"
+      ],
+      "ui_badge_node": "MainMenuTitleBanner/BannerContentHost/AiAssetBadge",
+      "recommended_specs": {
+        "format": "PNG",
+        "width": 1344,
+        "height": 590,
+        "aspect_ratio": "2.28:1",
+        "background": "transparent or #081525"
+      },
+      "status": "ai_placeholder"
+    },
+    {
+      "id": "training_demo_videos",
+      "category": "video",
+      "provenance": "ai_authored_procedural",
+      "generator": "GDScript SkillDemoCanvas",
+      "current_path": "res://scripts/ui/TrainingGuideWindow.gd",
+      "artist_replacement_path": "res://assets/training_videos/<lesson_id>.ogv",
+      "used_in": [
+        "res://scripts/ui/TrainingGuideWindow.gd"
+      ],
+      "status": "procedural_placeholder"
+    },
+    {
+      "id": "sound_effects_synth",
+      "category": "audio",
+      "provenance": "ai_authored_procedural",
+      "generator": "GDScript SoundSynth PCM synthesis",
+      "current_path": "res://scripts/autoload/SoundSynth.gd",
+      "artist_replacement_path": "res://assets/audio/",
+      "used_in": [
+        "res://scripts/autoload/SoundSynth.gd"
+      ],
+      "status": "procedural_placeholder"
+    },
+    {
+      "id": "procedural_3d_arena_and_characters",
+      "category": "3d_models",
+      "provenance": "ai_authored_procedural",
+      "generator": "GDScript procedural meshes & toon shader",
+      "current_path": "res://scripts/game/ArenaBuilder.gd",
+      "artist_replacement_path": "res://assets/models/",
+      "used_in": [
+        "res://scripts/game/ArenaBuilder.gd",
+        "res://scripts/game/PlayerController.gd",
+        "res://scripts/game/RefereeController.gd",
+        "res://scripts/game/PuckController.gd"
+      ],
+      "status": "procedural_placeholder"
+    }
+  ]
+}

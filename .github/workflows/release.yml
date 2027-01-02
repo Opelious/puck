@@ -59,7 +59,16 @@ jobs:
       - name: Package game and relay bundles
         run: |
           mkdir -p dist
+          cat > game/build_info.cfg <<EOF
+          [build]
+          tag="${{ steps.meta.outputs.tag }}"
+          channel="${{ steps.meta.outputs.channel }}"
+          sha="${GITHUB_SHA::7}"
+          built_unix=$(date -u +%s)
+          built_at="$(date -u +%Y-%m-%d\ %H:%M\ UTC)"
+          EOF
           zip -r -q "dist/puck-pop-godot-${{ steps.meta.outputs.tag }}.zip" game -x "game/.godot/*" "game/exports/*"
+          rm -f game/build_info.cfg
           tar -czf "dist/puck-pop-relay-${{ steps.meta.outputs.tag }}.tar.gz" --exclude="server/node_modules" server
 
       - name: Publish GitHub Release

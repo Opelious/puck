@@ -4,13 +4,23 @@ signal start_match_requested()
 signal leave_requested()
 
 var _code_label: Label
+var _copy_btn: Button
 var _blue_list: VBoxContainer
 var _coral_list: VBoxContainer
 var _spec_list: VBoxContainer
 var _start_btn: Button
+var _team_size_btn: Button
 var _bots_btn: Button
+var _two_refs_btn: Button
+var _midgame_join_btn: Button
+var _open_ref_btn: Button
+var _bot_style_btn: Button
 var _goalies_btn: Button
 var _diff_btn: Button
+var _penalties_btn: Button
+var _ref_behavior_btn: Button
+var _ref_role_btn: Button
+var _capacity_lbl: Label
 var _score_btn: Button
 var _time_btn: Button
 var _copy_feedback: Label
@@ -22,12 +32,23 @@ func _ready() -> void:
 	_build_ui()
 	NetworkManager.room_updated.connect(_on_room_updated)
 	_refresh_ui()
+	if _start_btn != null and not _start_btn.disabled:
+		_start_btn.call_deferred("grab_focus")
+	elif _copy_btn != null:
+		_copy_btn.call_deferred("grab_focus")
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_cancel"):
+		SoundSynth.play_sfx("ui_pop", -3.0, 0.92)
+		leave_requested.emit()
+		get_viewport().set_input_as_handled()
 
 
 func _build_ui() -> void:
 	var bg := ColorRect.new()
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	bg.color = Color(0.74, 0.92, 1.0)
+	bg.color = Color(0.46, 0.68, 0.84)
 	add_child(bg)
 
 	var margin := MarginContainer.new()
@@ -61,15 +82,15 @@ func _build_ui() -> void:
 	_code_label = UIStyle.make_heading("ROOM: ----", 30, Color(1.0, 0.36, 0.52))
 	top_hb.add_child(_code_label)
 
-	var copy_btn := Button.new()
-	copy_btn.text = "COPY CODE"
-	UIStyle.style_button(copy_btn, Color(0.22, 0.82, 0.64), Color.WHITE, 16)
-	copy_btn.pressed.connect(func() -> void:
+	_copy_btn = Button.new()
+	_copy_btn.text = "COPY CODE"
+	UIStyle.style_button(_copy_btn, Color(0.22, 0.82, 0.64), Color.WHITE, 16)
+	_copy_btn.pressed.connect(func() -> void:
 		SoundSynth.play_sfx("ui_pop")
 		DisplayServer.clipboard_set(NetworkManager.room_code)
 		_copy_feedback.text = "Copied!"
 	)
-	top_hb.add_child(copy_btn)
+	top_hb.add_child(_copy_btn)
 
 	_copy_feedback = Label.new()
 	_copy_feedback.text = ""
@@ -109,17 +130,84 @@ func _build_ui() -> void:
 
 	side_vb.add_child(UIStyle.make_heading("MATCH RULES", 24, Color(0.18, 0.28, 0.44)))
 
+	_capacity_lbl = Label.new()
+	_capacity_lbl.name = "CapacityLabel"
+	_capacity_lbl.text = "ACTIVE: 1/8  •  SPECTATORS: UNLIMITED"
+	_capacity_lbl.add_theme_font_size_override("font_size", 12)
+	_capacity_lbl.add_theme_color_override("font_color", Color(0.24, 0.40, 0.58))
+	side_vb.add_child(_capacity_lbl)
+
+	_team_size_btn = Button.new()
+	_team_size_btn.name = "TeamSizeButton"
+	UIStyle.style_button(_team_size_btn, Color(0.16, 0.62, 0.96), Color.WHITE, 14)
+	_team_size_btn.pressed.connect(func() -> void:
+		if not NetworkManager.is_host:
+			return
+		SoundSynth.play_sfx("ui_pop")
+		var cur_ts := clampi(int(GameConfig.match_settings.get("team_size", 3)), 1, 5)
+		var next_ts := (cur_ts % 5) + 1
+		GameConfig.match_settings["team_size"] = next_ts
+		if bool(GameConfig.match_settings.get("fill_bots", true)):
+			GameConfig.match_settings["bots_per_team"] = maxi(1, next_ts - 1)
+		GameConfig.save_settings()
+		NetworkManager.update_room_settings(GameConfig.match_settings, false)
+	)
+	side_vb.add_child(_team_size_btn)
+
 	_bots_btn = Button.new()
 	UIStyle.style_button(_bots_btn, Color(0.24, 0.72, 1.0), Color.WHITE, 14)
 	_bots_btn.pressed.connect(func() -> void:
 		if not NetworkManager.is_host:
 			return
 		SoundSynth.play_sfx("ui_pop")
-		var cur := int(GameConfig.match_settings.get("bots_per_team", 1))
-		GameConfig.match_settings["bots_per_team"] = (cur + 1) % 4
+		var cur_fill := bool(GameConfig.match_settings.get("fill_bots", true))
+		var next_fill := not cur_fill
+		var ts := clampi(int(GameConfig.match_settings.get("team_size", 3)), 1, 5)
+		GameConfig.match_settings["fill_bots"] = next_fill
+		GameConfig.match_settings["bots_per_team"] = maxi(1, ts - 1) if next_fill else 0
+		GameConfig.save_settings()
 		NetworkManager.update_room_settings(GameConfig.match_settings, false)
 	)
 	side_vb.add_child(_bots_btn)
+
+	_two_refs_btn = Button.new()
+	_two_refs_btn.name = "TwoRefsButton"
+	UIStyle.style_button(_two_refs_btn, Color(0.22, 0.26, 0.36), Color(1.0, 0.88, 0.32), 14)
+	_two_refs_btn.pressed.connect(func() -> void:
+		if not NetworkManager.is_host:
+			return
+		SoundSynth.play_sfx("ui_pop")
+		GameConfig.match_settings["two_refs"] = not bool(GameConfig.match_settings.get("two_refs", true))
+		GameConfig.save_settings()
+		NetworkManager.update_room_settings(GameConfig.match_settings, false)
+	)
+	side_vb.add_child(_two_refs_btn)
+
+	_midgame_join_btn = Button.new()
+	_midgame_join_btn.name = "MidGameJoinButton"
+	UIStyle.style_button(_midgame_join_btn, Color(0.18, 0.72, 0.78), Color.WHITE, 13)
+	_midgame_join_btn.pressed.connect(func() -> void:
+		if not NetworkManager.is_host:
+			return
+		SoundSynth.play_sfx("ui_pop")
+		GameConfig.match_settings["allow_midgame_join_teams"] = not bool(GameConfig.match_settings.get("allow_midgame_join_teams", true))
+		GameConfig.save_settings()
+		NetworkManager.update_room_settings(GameConfig.match_settings, false)
+	)
+	side_vb.add_child(_midgame_join_btn)
+
+	_open_ref_btn = Button.new()
+	_open_ref_btn.name = "OpenRefAccessButton"
+	UIStyle.style_button(_open_ref_btn, Color(0.28, 0.24, 0.36), Color(1.0, 0.88, 0.36), 13)
+	_open_ref_btn.pressed.connect(func() -> void:
+		if not NetworkManager.is_host:
+			return
+		SoundSynth.play_sfx("ui_pop")
+		GameConfig.match_settings["allow_open_ref"] = not bool(GameConfig.match_settings.get("allow_open_ref", false))
+		GameConfig.save_settings()
+		NetworkManager.update_room_settings(GameConfig.match_settings, false)
+	)
+	side_vb.add_child(_open_ref_btn)
 
 	_goalies_btn = Button.new()
 	UIStyle.style_button(_goalies_btn, Color(0.24, 0.82, 0.64), Color.WHITE, 14)
@@ -128,6 +216,7 @@ func _build_ui() -> void:
 			return
 		SoundSynth.play_sfx("ui_pop")
 		GameConfig.match_settings["goalie_bots"] = not bool(GameConfig.match_settings.get("goalie_bots", true))
+		GameConfig.save_settings()
 		NetworkManager.update_room_settings(GameConfig.match_settings, false)
 	)
 	side_vb.add_child(_goalies_btn)
@@ -140,9 +229,54 @@ func _build_ui() -> void:
 		SoundSynth.play_sfx("ui_pop")
 		var cur := int(GameConfig.match_settings.get("bot_difficulty", 1))
 		GameConfig.match_settings["bot_difficulty"] = (cur + 1) % 3
+		GameConfig.save_settings()
 		NetworkManager.update_room_settings(GameConfig.match_settings, false)
 	)
 	side_vb.add_child(_diff_btn)
+
+	_bot_style_btn = Button.new()
+	_bot_style_btn.name = "BotStyleButton"
+	UIStyle.style_button(_bot_style_btn, Color(0.20, 0.68, 0.86), Color.WHITE, 14)
+	_bot_style_btn.pressed.connect(func() -> void:
+		if not NetworkManager.is_host:
+			return
+		SoundSynth.play_sfx("ui_pop")
+		var modes := ["mixed", "aggressive", "defensive", "passive", "playmaker", "sniper"]
+		var cur := str(GameConfig.match_settings.get("bot_style_mode", "mixed"))
+		var idx := modes.find(cur)
+		GameConfig.match_settings["bot_style_mode"] = modes[(idx + 1) % modes.size()]
+		GameConfig.save_settings()
+		NetworkManager.update_room_settings(GameConfig.match_settings, false)
+	)
+	side_vb.add_child(_bot_style_btn)
+
+	_penalties_btn = Button.new()
+	UIStyle.style_button(_penalties_btn, Color(0.92, 0.38, 0.28), Color.WHITE, 14)
+	_penalties_btn.pressed.connect(func() -> void:
+		if not NetworkManager.is_host:
+			return
+		SoundSynth.play_sfx("ui_pop")
+		var next_rules := not bool(GameConfig.match_settings.get("penalties", true))
+		GameConfig.match_settings["ref_enabled"] = true
+		GameConfig.match_settings["penalties"] = next_rules
+		GameConfig.save_settings()
+		NetworkManager.update_room_settings(GameConfig.match_settings, false)
+	)
+	side_vb.add_child(_penalties_btn)
+
+	_ref_behavior_btn = Button.new()
+	_ref_behavior_btn.name = "BotRefBehaviorButton"
+	UIStyle.style_button(_ref_behavior_btn, Color(0.24, 0.30, 0.42), Color(1.0, 0.90, 0.40), 14)
+	_ref_behavior_btn.pressed.connect(func() -> void:
+		if not NetworkManager.is_host:
+			return
+		SoundSynth.play_sfx("ui_pop")
+		var cur := str(GameConfig.match_settings.get("ref_behavior_mode", "balanced"))
+		GameConfig.match_settings["ref_behavior_mode"] = "random" if cur == "balanced" else "balanced"
+		GameConfig.save_settings()
+		NetworkManager.update_room_settings(GameConfig.match_settings, false)
+	)
+	side_vb.add_child(_ref_behavior_btn)
 
 	_score_btn = Button.new()
 	UIStyle.style_button(_score_btn, Color(1.0, 0.68, 0.24), Color.WHITE, 14)
@@ -153,6 +287,7 @@ func _build_ui() -> void:
 		var opts := [3, 5, 7, 10]
 		var idx := opts.find(int(GameConfig.match_settings.get("score_limit", 5)))
 		GameConfig.match_settings["score_limit"] = opts[(idx + 1) % opts.size()]
+		GameConfig.save_settings()
 		NetworkManager.update_room_settings(GameConfig.match_settings, false)
 	)
 	side_vb.add_child(_score_btn)
@@ -166,6 +301,7 @@ func _build_ui() -> void:
 		var opts := [3, 4, 5, 8]
 		var idx := opts.find(int(GameConfig.match_settings.get("match_minutes", 4)))
 		GameConfig.match_settings["match_minutes"] = opts[(idx + 1) % opts.size()]
+		GameConfig.save_settings()
 		NetworkManager.update_room_settings(GameConfig.match_settings, false)
 	)
 	side_vb.add_child(_time_btn)
@@ -176,17 +312,31 @@ func _build_ui() -> void:
 	helmet_btn.pressed.connect(func() -> void:
 		SoundSynth.play_sfx("ui_pop")
 		_my_color_idx = (_my_color_idx + 1) % GameConfig.AVATAR_ACCESSORY_PALETTE.size()
+		GameConfig.helmet_color_index = _my_color_idx
+		GameConfig.save_settings()
 		var me := NetworkManager.get_local_player_entry()
-		NetworkManager.set_local_meta(int(me.get("team", 0)), true, _my_color_idx)
+		NetworkManager.set_local_meta(int(me.get("team", 0)), true, _my_color_idx, bool(me.get("isGoalie", false)))
 	)
 	side_vb.add_child(helmet_btn)
 
+	_ref_role_btn = Button.new()
+	_ref_role_btn.name = "JoinRefButton"
+	_ref_role_btn.text = "JOIN AS REFEREE (REF MODE)"
+	UIStyle.style_button(_ref_role_btn, Color(0.18, 0.22, 0.30), Color(1.0, 0.88, 0.28), 14)
+	_ref_role_btn.pressed.connect(func() -> void:
+		if not NetworkManager.can_peer_take_role(NetworkManager.local_peer_id, GameConfig.TEAM_REFEREE, false, NetworkManager.is_host):
+			return
+		SoundSynth.play_sfx("whistle", -5.0, 1.1)
+		NetworkManager.set_local_meta(GameConfig.TEAM_REFEREE, true, _my_color_idx, false)
+	)
+	side_vb.add_child(_ref_role_btn)
+
 	var spec_btn := Button.new()
-	spec_btn.text = "SPECTATE MATCH"
+	spec_btn.text = "SPECTATE MATCH (UNLIMITED)"
 	UIStyle.style_button(spec_btn, Color(0.56, 0.66, 0.8), Color.WHITE, 14)
 	spec_btn.pressed.connect(func() -> void:
 		SoundSynth.play_sfx("ui_pop")
-		NetworkManager.set_local_meta(GameConfig.TEAM_SPECTATOR, true, _my_color_idx)
+		NetworkManager.set_local_meta(GameConfig.TEAM_SPECTATOR, true, _my_color_idx, false)
 	)
 	side_vb.add_child(spec_btn)
 
@@ -221,14 +371,28 @@ func _make_team_column(parent: Control, team_title: String, col: Color, team_idx
 	var hdr := UIStyle.make_heading(team_title, 26, col)
 	vb.add_child(hdr)
 
+	var join_hb := HBoxContainer.new()
+	join_hb.add_theme_constant_override("separation", 8)
+	vb.add_child(join_hb)
+
 	var join_btn := Button.new()
-	join_btn.text = "JOIN " + team_title
+	join_btn.text = "JOIN SKATER"
+	join_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	UIStyle.style_button(join_btn, col, Color.WHITE, 14)
 	join_btn.pressed.connect(func() -> void:
 		SoundSynth.play_sfx("ui_pop")
-		NetworkManager.set_local_meta(team_idx, true, _my_color_idx)
+		NetworkManager.set_local_meta(team_idx, true, _my_color_idx, false)
 	)
-	vb.add_child(join_btn)
+	join_hb.add_child(join_btn)
+
+	var join_g_btn := Button.new()
+	join_g_btn.text = "JOIN GOALIE"
+	UIStyle.style_button(join_g_btn, col.darkened(0.22), Color.WHITE, 13)
+	join_g_btn.pressed.connect(func() -> void:
+		SoundSynth.play_sfx("ui_pop")
+		NetworkManager.set_local_meta(team_idx, true, _my_color_idx, true)
+	)
+	join_hb.add_child(join_g_btn)
 
 	var list := VBoxContainer.new()
 	list.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -245,50 +409,146 @@ func _on_room_updated(_players: Array, _settings: Dictionary, in_match: bool) ->
 
 
 func _refresh_ui() -> void:
-	_code_label.text = "ROOM: " + (NetworkManager.room_code if not NetworkManager.room_code.is_empty() else "SOLO")
+	if NetworkManager.is_lan:
+		_code_label.text = "LAN: " + NetworkManager.room_code
+		if _copy_btn != null:
+			_copy_btn.text = "COPY IP"
+	else:
+		_code_label.text = "ROOM: " + (NetworkManager.room_code if not NetworkManager.room_code.is_empty() else "SOLO")
+		if _copy_btn != null:
+			_copy_btn.text = "COPY CODE"
 
 	for box in [_blue_list, _coral_list, _spec_list]:
 		for c in box.get_children():
 			c.queue_free()
 
+	var blue_humans := 0
+	var blue_goalie_humans := 0
+	var coral_humans := 0
+	var coral_goalie_humans := 0
+	var ref_humans := 0
+	var spec_humans := 0
 	for p in NetworkManager.room_players:
 		var team := int(p.get("team", 0))
+		var is_g := bool(p.get("isGoalie", false))
 		var pname := str(p.get("name", "Skater"))
+		if is_g and (team == GameConfig.TEAM_BLUE or team == GameConfig.TEAM_CORAL):
+			pname = "[G] " + pname
 		if bool(p.get("isHost", false)):
 			pname += "  ★"
 		if int(p.get("peerId", -1)) == NetworkManager.local_peer_id:
 			pname += " (YOU)"
 
+		var peer_id := int(p.get("peerId", -1))
 		var pill := PanelContainer.new()
 		pill.add_theme_stylebox_override("panel", UIStyle.make_panel(Color(0.95, 0.98, 1.0), GameConfig.get_team_color(team), 14, 2))
+		var row_hb := HBoxContainer.new()
+		row_hb.add_theme_constant_override("separation", 6)
+		pill.add_child(row_hb)
 		var lbl := Label.new()
 		lbl.text = pname
-		lbl.add_theme_font_size_override("font_size", 18)
+		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lbl.add_theme_font_size_override("font_size", 16)
 		lbl.add_theme_color_override("font_color", Color(0.14, 0.22, 0.36))
-		pill.add_child(lbl)
+		row_hb.add_child(lbl)
+
+		if NetworkManager.is_host:
+			var is_ref_peer := (team == GameConfig.TEAM_REFEREE)
+			var assign_btn := Button.new()
+			assign_btn.text = "UNREF" if is_ref_peer else "MAKE REF"
+			UIStyle.style_button(assign_btn, Color(0.86, 0.36, 0.32) if is_ref_peer else Color(0.20, 0.24, 0.34), Color(1.0, 0.90, 0.36) if not is_ref_peer else Color.WHITE, 11)
+			assign_btn.pressed.connect(func() -> void:
+				SoundSynth.play_sfx("whistle" if not is_ref_peer else "ui_pop", -6.0, 1.1)
+				NetworkManager.host_assign_ref(peer_id, not is_ref_peer)
+			)
+			row_hb.add_child(assign_btn)
 
 		if team == GameConfig.TEAM_BLUE:
 			_blue_list.add_child(pill)
+			if is_g:
+				blue_goalie_humans += 1
+			else:
+				blue_humans += 1
 		elif team == GameConfig.TEAM_CORAL:
 			_coral_list.add_child(pill)
+			if is_g:
+				coral_goalie_humans += 1
+			else:
+				coral_humans += 1
 		else:
+			if team == GameConfig.TEAM_REFEREE:
+				ref_humans += 1
+				lbl.text = "[REF %d] " % ref_humans + pname
+			elif team == GameConfig.TEAM_SPECTATOR:
+				spec_humans += 1
+				lbl.text = "[SPEC] " + pname
 			_spec_list.add_child(pill)
 
-	# Show preview badges for configured AI bots
-	var bots := int(GameConfig.match_settings.get("bots_per_team", 1))
+	# Show preview badges for configured AI bots (matching 1v1..5v5 + goalies + 2-ref MatchController roster!)
+	var team_size := clampi(int(GameConfig.match_settings.get("team_size", 3)), 1, GameConfig.MAX_TEAM_SKATERS)
+	var fill_bots := bool(GameConfig.match_settings.get("fill_bots", true))
+	var bots := int(GameConfig.match_settings.get("bots_per_team", 2))
 	var goalies := bool(GameConfig.match_settings.get("goalie_bots", true))
-	for i in range(bots):
-		_add_bot_preview(_blue_list, "Skater Bot #%d" % (i + 1))
-		_add_bot_preview(_coral_list, "Skater Bot #%d" % (i + 1))
+	var two_refs := (team_size >= 5) and bool(GameConfig.match_settings.get("two_refs", true))
+	var max_refs := 2 if two_refs else 1
+	var max_active := team_size * 2 + (2 if goalies else 0) + max_refs
+	var cur_active := blue_humans + blue_goalie_humans + coral_humans + coral_goalie_humans + ref_humans
+	if _capacity_lbl != null:
+		_capacity_lbl.text = "ACTIVE SLOTS: %d/%d (%dv%d%s + %d Ref%s)  •  SPECS: %d (∞)" % [
+			cur_active, max_active, team_size, team_size, ("+G" if goalies else ""), max_refs, ("s" if max_refs > 1 else ""), spec_humans
+		]
+	if fill_bots or (blue_humans == 0 and coral_humans == 0 and bots == 0):
+		for i in range(maxi(0, team_size - blue_humans)):
+			_add_bot_preview(_blue_list, "Skater Bot #%d" % (i + 1))
+		for i in range(maxi(0, team_size - coral_humans)):
+			_add_bot_preview(_coral_list, "Skater Bot #%d" % (i + 1))
 	if goalies:
-		_add_bot_preview(_blue_list, "Goalie Bot (Crease)")
-		_add_bot_preview(_coral_list, "Goalie Bot (Crease)")
+		if blue_goalie_humans == 0:
+			_add_bot_preview(_blue_list, "Goalie Bot (Crease)")
+		if coral_goalie_humans == 0:
+			_add_bot_preview(_coral_list, "Goalie Bot (Crease)")
 
 	var diff_names := ["Chill", "Pro", "Sweaty"]
 	var diff_idx := clampi(int(GameConfig.match_settings.get("bot_difficulty", 1)), 0, 2)
-	_bots_btn.text = "Skater Bots / Team: %d" % bots
-	_goalies_btn.text = "Goalie Bots: %s" % ("ON" if goalies else "OFF")
+	var rules_on := bool(GameConfig.match_settings.get("penalties", true))
+	var style_labels := {
+		"mixed": "Mixed (Varied)",
+		"aggressive": "All Aggressive",
+		"defensive": "All Defensive",
+		"passive": "All Passive",
+		"playmaker": "All Playmakers",
+		"sniper": "All Snipers",
+	}
+	var cur_style := str(GameConfig.match_settings.get("bot_style_mode", "mixed"))
+	if _team_size_btn != null:
+		_team_size_btn.text = "Match Format: %dv%d%s" % [team_size, team_size, (" + Goalies (14 Max!)" if (team_size == 5 and goalies and two_refs) else (" + Goalies" if goalies else ""))]
+	_bots_btn.text = "Fill Empty Slots w/ Bots: %s" % ("ON" if fill_bots else "OFF (Humans Only)")
+	if _two_refs_btn != null:
+		_two_refs_btn.visible = (team_size >= 5)
+		_two_refs_btn.text = "5v5 Referees: %s" % ("2 REFS (HALVED REGEN UNIT)" if two_refs else "1 REF")
+	var allow_mg := bool(GameConfig.match_settings.get("allow_midgame_join_teams", true))
+	var allow_open_ref := bool(GameConfig.match_settings.get("allow_open_ref", false))
+	if _midgame_join_btn != null:
+		_midgame_join_btn.text = "Mid-Game Team Join: %s" % ("ON (Watchers Can Join)" if allow_mg else "OFF (Watchers Only)")
+	if _open_ref_btn != null:
+		_open_ref_btn.text = "Ref Access: %s" % ("OPEN (Anyone Can Join)" if allow_open_ref else "HOST ASSIGNS (Anti-Grief)")
+	if _ref_role_btn != null:
+		var can_self_ref := NetworkManager.can_peer_take_role(NetworkManager.local_peer_id, GameConfig.TEAM_REFEREE, false, NetworkManager.is_host)
+		_ref_role_btn.disabled = not can_self_ref
+		if not allow_open_ref and not NetworkManager.is_host:
+			_ref_role_btn.text = "REFEREE: HOST ASSIGNS ONLY (%d/%d)" % [ref_humans, max_refs]
+		else:
+			_ref_role_btn.text = "JOIN AS REFEREE (%d/%d)" % [ref_humans, max_refs]
+	_goalies_btn.text = "Goalies: %s" % ("ON (Bot or Human)" if goalies else "OFF")
 	_diff_btn.text = "Bot Skill: %s" % diff_names[diff_idx]
+	if _bot_style_btn != null:
+		_bot_style_btn.text = "Bot Styles: %s" % str(style_labels.get(cur_style, "Mixed (Varied)"))
+	if _penalties_btn != null:
+		_penalties_btn.text = "Rules Enforced: %s" % ("ON (Penalties)" if rules_on else "OFF (Stoppages Only)")
+	if _ref_behavior_btn != null:
+		var rbm := str(GameConfig.match_settings.get("ref_behavior_mode", "balanced"))
+		_ref_behavior_btn.text = "Bot Ref Style: %s" % ("Randomized (5 Styles)" if rbm == "random" else "Balanced (Default)")
+		_ref_behavior_btn.visible = rules_on
 	_score_btn.text = "Play to Score: %d" % int(GameConfig.match_settings.get("score_limit", 5))
 	_time_btn.text = "Match Clock: %d min" % int(GameConfig.match_settings.get("match_minutes", 4))
 

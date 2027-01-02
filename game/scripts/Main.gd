@@ -1,5 +1,7 @@
 extends Node
 
+const TrainingCatalogScript := preload("res://scripts/game/TrainingCatalog.gd")
+
 var _current_view: Node = null
 
 
@@ -10,7 +12,9 @@ func _ready() -> void:
 
 
 func _clear_view() -> void:
+	XRManager.clear_vr_menu_stage()
 	if _current_view != null and is_instance_valid(_current_view):
+		remove_child(_current_view)
 		_current_view.queue_free()
 		_current_view = null
 
@@ -22,26 +26,79 @@ func show_main_menu(status_msg: String = "") -> void:
 	var menu_script: GDScript = load("res://scripts/ui/MainMenu.gd")
 	var menu: Control = menu_script.new()
 	menu.name = "MainMenu"
-	add_child(menu)
-	_current_view = menu
+	if XRManager.is_vr_active():
+		var stage := XRManager.build_vr_menu_stage(menu)
+		add_child(stage)
+		_current_view = stage
+	else:
+		add_child(menu)
+		_current_view = menu
 
-	menu.quick_play_requested.connect(func(bots_per_team: int, goalies: bool) -> void:
+	menu.solo_play_requested.connect(func(role: String) -> void:
 		NetworkManager.start_offline_session()
-		GameConfig.match_settings["mode"] = "quick"
-		GameConfig.match_settings["bots_per_team"] = bots_per_team
-		GameConfig.match_settings["goalie_bots"] = goalies
+		GameConfig.match_settings["solo_role"] = role
+		GameConfig.match_settings["team_size"] = 3
+		GameConfig.match_settings["fill_bots"] = true
+		GameConfig.match_settings["goalie_bots"] = true
+		if role == "referee":
+			NetworkManager.set_local_meta(GameConfig.TEAM_REFEREE, true, 0, false)
+			GameConfig.match_settings["mode"] = "ref_mode"
+			GameConfig.match_settings["bots_per_team"] = 3
+			GameConfig.match_settings["ref_enabled"] = true
+			GameConfig.match_settings["penalties"] = true
+		elif role == "spectator":
+			NetworkManager.set_local_meta(GameConfig.TEAM_SPECTATOR, true, 0, false)
+			GameConfig.match_settings["mode"] = "spectate"
+			GameConfig.match_settings["bots_per_team"] = 3
+		elif role == "goalie":
+			NetworkManager.set_local_meta(GameConfig.TEAM_BLUE, true, 0, true)
+			GameConfig.match_settings["mode"] = "quick"
+			GameConfig.match_settings["bots_per_team"] = 3
+		else:
+			NetworkManager.set_local_meta(GameConfig.TEAM_BLUE, true, 0, false)
+			GameConfig.match_settings["mode"] = "quick"
+			GameConfig.match_settings["bots_per_team"] = 2
 		show_match()
 	)
-	menu.free_skate_requested.connect(func() -> void:
+	menu.practice_requested.connect(func(drill_id: String) -> void:
 		NetworkManager.start_offline_session()
-		GameConfig.match_settings["mode"] = "free_skate"
+		GameConfig.match_settings["mode"] = "practice"
+		GameConfig.match_settings["practice_drill"] = drill_id
 		GameConfig.match_settings["bots_per_team"] = 0
 		GameConfig.match_settings["goalie_bots"] = true
+		if drill_id == "ref_practice":
+			NetworkManager.set_local_meta(GameConfig.TEAM_REFEREE, true, 0)
+			GameConfig.match_settings["solo_role"] = "referee"
+		elif drill_id == "goalie_drill":
+			NetworkManager.set_local_meta(GameConfig.TEAM_BLUE, true, 0)
+			GameConfig.match_settings["solo_role"] = "goalie"
+		else:
+			NetworkManager.set_local_meta(GameConfig.TEAM_BLUE, true, 0)
+			GameConfig.match_settings["solo_role"] = "skater"
+		show_match()
+	)
+	menu.training_requested.connect(func(track_id: String, lesson_idx: int) -> void:
+		NetworkManager.start_offline_session()
+		var lesson: Dictionary = TrainingCatalogScript.get_lesson(track_id, lesson_idx)
+		var role := str(lesson.get("role", "skater"))
+		GameConfig.match_settings["mode"] = "training"
+		GameConfig.match_settings["training_track"] = track_id
+		GameConfig.match_settings["training_lesson_idx"] = lesson_idx
+		GameConfig.match_settings["solo_role"] = role
+		GameConfig.match_settings["skip_intro"] = true
+		if role == "referee":
+			NetworkManager.set_local_meta(GameConfig.TEAM_REFEREE, true, 0, false)
+		elif role == "goalie":
+			NetworkManager.set_local_meta(GameConfig.TEAM_BLUE, true, 0, true)
+		else:
+			NetworkManager.set_local_meta(GameConfig.TEAM_BLUE, true, 0, false)
 		show_match()
 	)
 	menu.solo_lobby_requested.connect(func() -> void:
 		NetworkManager.start_offline_session()
+		NetworkManager.set_local_meta(GameConfig.TEAM_BLUE, true, 0)
 		GameConfig.match_settings["mode"] = "quick"
+		GameConfig.match_settings["solo_role"] = "skater"
 		show_lobby()
 	)
 
@@ -56,8 +113,13 @@ func show_lobby() -> void:
 	var lobby_script: GDScript = load("res://scripts/ui/LobbyUI.gd")
 	var lobby: Control = lobby_script.new()
 	lobby.name = "LobbyUI"
-	add_child(lobby)
-	_current_view = lobby
+	if XRManager.is_vr_active():
+		var stage := XRManager.build_vr_menu_stage(lobby)
+		add_child(stage)
+		_current_view = stage
+	else:
+		add_child(lobby)
+		_current_view = lobby
 
 	lobby.start_match_requested.connect(func() -> void:
 		if NetworkManager.is_host:
@@ -97,4 +159,4 @@ func _on_room_ready(_code: String, _peer_id: int, _is_host: bool) -> void:
 
 
 func _on_network_disconnected() -> void:
-	show_main_menu("Disconnected from online room.")
+	show_main_menu("Disconnected from LAN room." if NetworkManager.last_was_lan else "Disconnected from online room.")

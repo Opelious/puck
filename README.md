@@ -7,32 +7,30 @@ A colourful, bubbly **Godot 4** first-person physics hockey game built with a pl
 - **Colourful & Bubbly Toy-Arena Vibe**: Glossy custom-shader ice, smooth rounded capsule boards (rim the puck smoothly around the corners!), pastel bleachers with cheering bobbing bean spectators, giant center-ice jumbotron, drifting sky clouds, confetti goal blasts, and bubbly Fresnel-lit bean skaters with puck-tracking eyes and squash-and-stretch animations.
 - **Simple to Pick Up, Hard to Master Mechanics**:
   - **Soft-cradle stick dribbling** so anyone can carry the puck right away, combined with **Right-Click Free-Stick Dangle Mode** for slick toe-drags and dekes.
-  - **Charged Wristshots & Slapshots** (`LMB` hold & release) with **Blade Loft Control** (`Q`/`E` or Mouse Wheel) from flat lasers to top-shelf roof snipes and saucer passes.
+  - **Golf-Meter Charged Shots (Lob → Wrist → Full Slapshot)** (`LMB` / `RT` hold & release): Quick taps lob/pass, mid-charge fires crisp wristshots, and full slapshots kick in screen shake with a glowing target band on the meter — nail the target for a pinpoint rocket, or miss it for wild inaccuracy! Hold **Aim Target** (`Space`/`E` or `LB`) to elevate shots toward your crosshair.
   - **Golden One-Timers**: Time a shot off a fast incoming pass or rebound for bonus speed, golden sparks, and a big callout!
-  - **Skating Momentum & Hockey Stops** (`C`): Spray snow and get a snappy edge-pop boost exiting a stop.
-  - **2-Pip Skate Dash & Bouncy Body Checks** (`Shift`): Burst into open ice or bonk rivals off the puck with cartoon knockback!
-  - **Quick Poke Check** (`F`), **Skate Hop** (`Space`), **Call Bot Pass** (`R`), and **1st/3rd-Person Camera Toggle** (`V`).
+  - **Skating Momentum & Reverse-Snap Hockey Stops**: Snap your movement into the opposite direction to dig your edges into the ice, spraying snow while bleeding off momentum and priming an exit edge-pop boost.
+  - **Turbo & Bouncy Body Checks** (`Shift` / `L3` / `A`): Solid energy bar (turns red below 25% when unusable); single press performs a body check, holding burns Turbo for speed, and pressing Turbo while charging a shot channels it directly into shot power instead of checking forward!
+  - **Quick Poke Check** (`F`), **Call Bot Pass** (`R`), and **1st/3rd-Person Camera Toggle** (`V`).
 - **Play Solo, Co-op, or Vs Friends**:
   - **Online Rooms with 4-Letter Codes**: Connected out-of-the-box to the live Google Cloud Run WebSocket relay (`wss://puck-hockey-relay.cloud.run/ws`, status page at https://puck-hockey-relay.cloud.run) — host a room, share your 4-letter code, pick teams (`Blue Berries` vs `Peach Pops` or Spectate), add/remove skater bots & goalie bots, and play!
   - **Smart Role-Based AI Bots**: Goalie bots track angles across the crease and clear rebounds; Striker & Support bots chase, defend, shoot, and pass to you when you press `R`!
-  - **Free Skate Practice** & **Quick Match (2v2 + Goalies)** right from the main menu.
+  - **Free Skate Practice** (5 knock-back shooting targets + switchable **Goalie Practice Mode** with an optional **Shooter Bot** taking varied shots on you!) & **Quick Match (2v2 + Goalies)** right from the main menu.
 
 ## Controls
 
-| Input | Action |
-|---|---|
-| `W A S D` | Skate & carve on ice |
-| `Mouse` | First-person look & natural stick follow |
-| `Left Click` (Hold / Release) | Charge & fire Wristshot / Slapshot (+ Golden One-Timers!) |
-| `Right Click` (Hold) | **Free-Stick Dangle Mode** (sweep blade directly with mouse) |
-| `Q` / `E` or `Mouse Wheel` | Adjust **Blade Loft** (Flat Laser ↔ Saucer ↔ Top Shelf) |
-| `Shift` | **Skate Dash / Bouncy Body Check** (2 regenerating pips) |
-| `Space` | Skate Hop |
-| `C` | **Hockey Stop** (snow spray + exit edge-boost) |
-| `F` | Quick **Poke Check** |
-| `R` | Call for a pass from AI teammates |
-| `V` | Toggle First-Person / Third-Person camera |
-| `Esc` | Pause menu & Mouse Sensitivity |
+| Action | Keyboard / Mouse | Controller (Xbox / PlayStation) |
+|---|---|---|
+| Skate, carve & **Hockey Stop** (snap reverse to cut edges into ice) | `W A S D` | **Left Stick** |
+| First-person look & natural stick follow | `Mouse` | **Right Stick** |
+| Charge & fire shot (with puck) / **Poke Check** (without puck) | `Left Click` | **RT / R2** |
+| **Free-Stick Dangle Mode** (sweep blade directly) | `Right Click` (Hold) + `Mouse` | **LT / L2** (Hold) + **Right Stick** |
+| **Aim High / Target Shot** (hold to elevate; overcharge overshoots!) | `Space` or `E` (Hold) | **LB / L1** (Hold) |
+| **Check / Turbo** (single press = Check; hold = Turbo speed & shot power!) | `Shift` | **L3** or **A / Cross** |
+| Quick **Poke Check** *(also `Left Click` / `RT` when without puck)* | `F` | **RB / R1** or **X / Square** |
+| Call for a pass from AI teammates | `R` | **Y / Triangle** |
+| Toggle First-Person / Third-Person camera | `V` | **R3** or **Back / Select** |
+| Pause menu & Sensitivity / Invert-Y | `Esc` | **Start / Options** |
 
 ## Running the Game (Godot 4)
 

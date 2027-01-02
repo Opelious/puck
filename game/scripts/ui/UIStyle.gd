@@ -38,10 +38,16 @@ static func style_button(btn: Button, bg: Color, text_col: Color = Color.WHITE, 
 	pressed.shadow_size = 2
 	pressed.shadow_offset = Vector2(0, 2)
 
+	var focus_sb := make_panel(bg.lightened(0.13), Color(1.0, 0.9, 0.28), radius, 4)
+	focus_sb.content_margin_top = 11
+	focus_sb.content_margin_bottom = 11
+	focus_sb.shadow_size = 9
+	focus_sb.shadow_offset = Vector2(0, 5)
+
 	btn.add_theme_stylebox_override("normal", normal)
 	btn.add_theme_stylebox_override("hover", hover)
 	btn.add_theme_stylebox_override("pressed", pressed)
-	btn.add_theme_stylebox_override("focus", hover)
+	btn.add_theme_stylebox_override("focus", focus_sb)
 	btn.add_theme_color_override("font_color", text_col)
 	btn.add_theme_color_override("font_hover_color", text_col)
 	btn.add_theme_color_override("font_pressed_color", text_col)

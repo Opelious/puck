@@ -29,10 +29,12 @@ func _run_checks() -> void:
 	await process_frame
 	print("[OK] LobbyUI instantiated")
 
-	# 3. Launch offline 2v2 + goalies MatchController
+	# 3. Launch offline default 3v3 + goalies MatchController
 	net.call("start_offline_session")
 	cfg.match_settings["mode"] = "quick"
-	cfg.match_settings["bots_per_team"] = 1
+	cfg.match_settings["team_size"] = 3
+	cfg.match_settings["bots_per_team"] = 2
+	cfg.match_settings["fill_bots"] = true
 	cfg.match_settings["goalie_bots"] = true
 	main_node.call("show_match")
 	await process_frame
@@ -44,11 +46,57 @@ func _run_checks() -> void:
 		return
 
 	var skaters_dict: Dictionary = mc.get("skaters")
-	if skaters_dict.size() != 5:
-		push_error("Expected 5 skaters (1 human + 2 skater bots + 2 goalies), got %d" % skaters_dict.size())
+	var blue_skaters := 0
+	var coral_skaters := 0
+	var goalies := 0
+	for s in skaters_dict.values():
+		if bool(s.get("is_goalie")):
+			goalies += 1
+		elif int(s.get("team")) == 0:
+			blue_skaters += 1
+		else:
+			coral_skaters += 1
+	if skaters_dict.size() != 8 or blue_skaters != 3 or coral_skaters != 3 or goalies != 2:
+		push_error("Expected default 3v3 + 2 goalies (8 total), got total=%d blue=%d coral=%d goalies=%d" % [skaters_dict.size(), blue_skaters, coral_skaters, goalies])
 		quit(3)
 		return
-	print("[OK] MatchController spawned %d skaters (human + bots + goalies)" % skaters_dict.size())
+	print("[OK] MatchController spawned %d skaters (3v3 skaters + 2 goalies)" % skaters_dict.size())
+
+	# Verify controller InputMap bindings are registered
+	for act in ["pause", "move_forward", "move_back", "move_left", "move_right", "shoot", "aim_high", "free_stick", "dash", "poke_check", "call_pass", "toggle_camera"]:
+		var has_joy := false
+		for ev in InputMap.action_get_events(act):
+			if ev is InputEventJoypadButton or ev is InputEventJoypadMotion:
+				has_joy = true
+				break
+		if not has_joy:
+			push_error("Missing controller binding for action: %s" % act)
+			quit(7)
+			return
+	print("[OK] Controller InputMap bindings verified across all actions")
+
+	# Verify HUD non-interactive controls (including center crosshair) ignore mouse input
+	var hud_node: Node = mc.get_node_or_null("MatchHUD")
+	var hud_root: Node = hud_node.get_node_or_null("HudRoot") if hud_node != null else null
+	if hud_root == null or not _all_controls_ignore_mouse(hud_root):
+		push_error("MatchHUD HudRoot contains a Control that does not ignore mouse events")
+		quit(8)
+		return
+	print("[OK] MatchHUD mouse_filter verified (crosshair & panels ignore mouse)")
+
+	# Verify mouse look updates head yaw & pitch cleanly
+	var lp: Node = mc.get_node_or_null("Skater_1")
+	if lp == null:
+		lp = mc.get("local_player")
+	var start_yaw: float = float(lp.get("look_yaw"))
+	var start_pitch: float = float(lp.get("look_pitch"))
+	lp.call("apply_mouse_look", Vector2(120.0, -60.0))
+	await physics_frame
+	if is_equal_approx(float(lp.get("look_yaw")), start_yaw) or is_equal_approx(float(lp.get("look_pitch")), start_pitch):
+		push_error("Mouse look did not update look_yaw/look_pitch")
+		quit(9)
+		return
+	print("[OK] Mouse look verified (yaw/pitch update cleanly)")
 
 	# Skip countdown (Phase.PLAYING == 1) to test live skating, shooting, and bot AI
 	mc.set("phase", 1)
@@ -56,20 +104,50 @@ func _run_checks() -> void:
 		await physics_frame
 
 	# Verify local player can fire a charged shot on the puck
-	var lp: Node = mc.get("local_player")
+	lp = mc.get("local_player")
 	var puck: RigidBody3D = mc.get("puck")
 	if lp == null or lp.get("stick") == null or puck == null:
 		push_error("Missing local_player, stick, or puck")
 		quit(4)
 		return
 
-	# Place puck directly in front of local player aimed at Coral goal (+Z)
+	# Verify quick tap Shoot without puck triggers Poke Check, while holding Shoot charges a one-timer windup
+	lp.call("set_spawn", Vector3(0.0, 0.1, -5.0), PI)
+	puck.call("reset_for_faceoff", Vector3(0.0, 0.18, 12.0)) # Far from player
+	var stick_node: Node = lp.get("stick")
+	Input.action_press("shoot")
+	await physics_frame
+	await physics_frame
+	Input.action_release("shoot")
+	await physics_frame
+	await physics_frame
+	if bool(stick_node.get("is_charging")) or float(stick_node.get("_poke_anim")) <= 0.0:
+		push_error("Expected quick-tapping Shoot without puck to trigger Poke Check")
+		quit(21)
+		return
+	print("[OK] Quick tap Shoot without puck triggers Poke Check verified")
+
+	# Holding Shoot without puck winds up a charged shot for slapshot one-timers
+	Input.action_press("shoot")
+	for i in range(16):
+		await physics_frame
+	if not bool(stick_node.get("is_charging")) or float(stick_node.get("charge_amount")) <= 0.05:
+		push_error("Expected holding Shoot without puck to charge shot for one-timers")
+		Input.action_release("shoot")
+		quit(24)
+		return
+	Input.action_release("shoot")
+	await physics_frame
+	await physics_frame
+	print("[OK] Holding Shoot without puck charges one-timer windup verified")
+
+	# Place puck directly in front of local player aimed at Coral goal (+Z) — test flat on-ice shot
 	lp.call("set_spawn", Vector3(0.0, 0.1, 10.0), PI)
 	puck.call("reset_for_faceoff", Vector3(0.0, 0.18, 11.1))
-	lp.set("blade_loft", 0.25)
-	var stick_node: Node = lp.get("stick")
+	Input.action_press("shoot")
+	await physics_frame
 	stick_node.set("charge_amount", 0.85)
-	lp.set("input_release_shot", true)
+	Input.action_release("shoot")
 	await physics_frame
 	await physics_frame
 
@@ -78,7 +156,146 @@ func _run_checks() -> void:
 		push_error("Expected strong shot velocity > 10 m/s, got %.2f" % puck_spd)
 		quit(5)
 		return
-	print("[OK] Slapshot physics verified (puck velocity: %.1f m/s)" % puck_spd)
+	print("[OK] On-ice slapshot physics verified (puck velocity: %.1f m/s)" % puck_spd)
+
+	# Verify Turbo minimum threshold (0.25 bar = 0.50 stamina) and shot-charge turbo channeling (no check lunge!)
+	lp.call("set_spawn", Vector3(0.0, 0.1, 10.0), PI)
+	lp.set("stamina", 0.35) # Below 25% usable threshold
+	Input.action_press("dash")
+	await physics_frame
+	if bool(lp.get("turbo_active")):
+		push_error("Expected Turbo to stay inactive below 25%% bar")
+		Input.action_release("dash")
+		quit(19)
+		return
+	Input.action_release("dash")
+	await physics_frame
+
+	# Pressing Turbo while charging a shot channels into the shot without checking forward
+	lp.set("stamina", 2.0)
+	puck.call("reset_for_faceoff", Vector3(0.0, 0.18, 11.1))
+	Input.action_press("shoot")
+	await physics_frame
+	Input.action_press("dash")
+	await physics_frame
+	if float(lp.get("dash_timer")) > 0.0 or not bool(lp.get("turbo_active")):
+		push_error("Expected Turbo during shot charge to boost shot without triggering check lunge")
+		Input.action_release("dash")
+		Input.action_release("shoot")
+		quit(20)
+		return
+	stick_node.set("charge_amount", 0.82) # Sweet-spot Slapshot target!
+	Input.action_release("shoot")
+	await physics_frame
+	await physics_frame
+	var turbo_shot_spd: float = puck.linear_velocity.length()
+	Input.action_release("dash")
+	if turbo_shot_spd <= puck_spd:
+		push_error("Expected Turbo-boosted slapshot (%.1f) to beat normal shot (%.1f)" % [turbo_shot_spd, puck_spd])
+		quit(17)
+		return
+	print("[OK] Turbo 25%% threshold, shot-charge channeling & golf-target slapshot verified (%.1f m/s vs %.1f m/s)" % [turbo_shot_spd, puck_spd])
+
+	# Verify holding Aim High elevates the shot (and high charge produces strong upward lift)
+	lp.call("set_spawn", Vector3(0.0, 0.1, 16.0), PI)
+	lp.set("look_pitch", -0.02)
+	puck.call("reset_for_faceoff", Vector3(0.0, 0.18, 17.1))
+	Input.action_press("aim_high")
+	Input.action_press("shoot")
+	await physics_frame
+	stick_node.set("charge_amount", 0.95)
+	Input.action_release("shoot")
+	await physics_frame
+	await physics_frame
+	Input.action_release("aim_high")
+	if puck.linear_velocity.y < 3.0:
+		push_error("Expected Aim High shot to elevate cleanly, got vy=%.2f" % puck.linear_velocity.y)
+		quit(13)
+		return
+	print("[OK] Hold-to-Aim target elevation & overpower verified (vy: %.1f m/s)" % puck.linear_velocity.y)
+
+	# Verify airborne puck landing preserves horizontal glide momentum (in open ice lane clear of bots/ref)
+	mc.set("phase", 1)
+	for s in (mc.get("skaters") as Dictionary).values():
+		if is_instance_valid(s) and s != lp and not bool(s.get("is_goalie")):
+			s.call("set_spawn", Vector3(-13.5, 0.1, -18.0), 0.0)
+	var ref_node: Node3D = mc.get("referee") as Node3D
+	if ref_node != null and is_instance_valid(ref_node):
+		ref_node.global_position = Vector3(-13.5, 0.1, -20.0)
+	puck.call("reset_for_faceoff", Vector3(11.5, 1.6, -12.0))
+	puck.linear_velocity = Vector3(0.0, -5.0, 14.0)
+	for i in range(25):
+		await physics_frame
+	var land_horiz_spd := Vector2(puck.linear_velocity.x, puck.linear_velocity.z).length()
+	if land_horiz_spd < 8.0:
+		push_error("Expected puck to carry momentum after landing, got %.2f m/s (pos=%s vel=%s phase=%d held=%s)" % [land_horiz_spd, str(puck.global_position), str(puck.linear_velocity), int(mc.get("phase")), str(puck.get("held_for_faceoff"))])
+		quit(14)
+		return
+	print("[OK] Airborne puck landing momentum preserved (%.1f m/s)" % land_horiz_spd)
+
+	# Verify gliding puck naturally loses momentum over time on the ice
+	mc.set("phase", 1)
+	puck.call("reset_for_faceoff", Vector3(11.5, 0.10, -12.0))
+	puck.linear_velocity = Vector3(0.0, 0.0, 14.0)
+	for i in range(60):
+		await physics_frame
+	var glide_spd := Vector2(puck.linear_velocity.x, puck.linear_velocity.z).length()
+	if glide_spd >= 12.5 or glide_spd <= 5.0:
+		push_error("Expected smooth natural ice deceleration over 1s (between 5 and 12.5 m/s), got %.2f m/s" % glide_spd)
+		quit(18)
+		return
+	print("[OK] Natural ice deceleration after shot/pass verified (14.0 -> %.1f m/s in 1s)" % glide_spd)
+
+	# Verify calling for a pass from a bot teammate launches a calibrated pass that leaves the bot's stick cleanly and reaches the caller
+	var blue_bot: CharacterBody3D = null
+	for s in (mc.get("skaters") as Dictionary).values():
+		if bool(s.get("is_bot")) and not bool(s.get("is_goalie")) and int(s.get("team")) == int(lp.get("team")):
+			blue_bot = s as CharacterBody3D
+			break
+	if blue_bot == null:
+		push_error("Expected at least one Blue bot teammate for pass-call verification")
+		quit(24)
+		return
+	# Move other skaters away from the pass lane so the test measures the pure pass physics
+	var away_x := -10.0
+	for s in (mc.get("skaters") as Dictionary).values():
+		if s == lp or s == blue_bot or bool(s.get("is_goalie")):
+			continue
+		s.call("set_spawn", Vector3(away_x, 0.1, -14.0), 0.0)
+		away_x += 4.0
+	lp.call("set_spawn", Vector3(6.0, 0.1, 10.0), PI * 0.5)
+	blue_bot.call("set_spawn", Vector3(-6.0, 0.1, 10.0), -PI * 0.5)
+	puck.call("reset_for_faceoff", Vector3(-4.9, 0.12, 10.0))
+	puck.call("register_touch", int(blue_bot.get("player_id")), str(blue_bot.get("display_name")), int(blue_bot.get("team")), false)
+	mc.call("_on_call_for_pass", lp)
+	var min_caller_dist := 999.0
+	var peak_pass_spd := 0.0
+	for i in range(90):
+		await physics_frame
+		var spd_now := Vector2(puck.linear_velocity.x, puck.linear_velocity.z).length()
+		if spd_now > peak_pass_spd:
+			peak_pass_spd = spd_now
+		var d_caller := Vector2(puck.global_position.x - lp.global_position.x, puck.global_position.z - lp.global_position.z).length()
+		if d_caller < min_caller_dist:
+			min_caller_dist = d_caller
+	if peak_pass_spd < 9.5 or min_caller_dist > 2.4:
+		push_error("Expected bot pass-call to reach caller cleanly (peak_spd>=9.5, min_dist<=2.4), got peak_spd=%.2f min_dist=%.2f" % [peak_pass_spd, min_caller_dist])
+		quit(25)
+		return
+	print("[OK] Bot pass-call verified (peak=%.1f m/s, min caller dist=%.2fm)" % [peak_pass_spd, min_caller_dist])
+
+	# Verify out-of-play puck triggers stoppage & appropriate zone faceoff circle
+	puck.global_position = Vector3(-19.5, 0.5, 22.0) # Past boards in Peach Zone Left
+	await physics_frame
+	await physics_frame
+	if int(mc.get("phase")) != 4 or str(mc.get("_pending_faceoff_label")) != "PEACH ZONE LEFT":
+		push_error("Expected STOPPAGE with PEACH ZONE LEFT faceoff, got phase=%d label=%s" % [int(mc.get("phase")), str(mc.get("_pending_faceoff_label"))])
+		quit(15)
+		return
+	print("[OK] Out-of-play stoppage & zone faceoff circle selection verified")
+
+	# Resume live play before goal test
+	mc.set("phase", 1)
 
 	# Place puck inside Coral goal mouth to verify goal detection & scoring
 	var goal_z: float = float(cfg.get("GOAL_LINE_Z"))
@@ -95,5 +312,85 @@ func _run_checks() -> void:
 		return
 	print("[OK] Goal detection & scoreboard verified (Blue: %d, Coral: %d)" % [b_score, c_score])
 
+	# 4. Verify Free Skate Practice 5-target net & auto-reset
+	cfg.match_settings["mode"] = "free_skate"
+	cfg.match_settings["bots_per_team"] = 0
+	cfg.match_settings["goalie_bots"] = true
+	main_node.call("show_match")
+	await process_frame
+	var practice_mc: Node = main_node.get("_current_view")
+	var pt: Node = practice_mc.get_node_or_null("PracticeTargets") if practice_mc != null else null
+	if pt == null or int(pt.call("get_total_count")) != 5:
+		push_error("Expected 5 practice targets in Free Skate mode")
+		quit(10)
+		return
+	for idx in range(5):
+		pt.call("register_target_hit", idx, 18.0)
+	if int(pt.call("get_hit_count")) != 5:
+		push_error("Expected all 5 practice targets marked hit")
+		quit(11)
+		return
+	pt.call("reset_all_targets")
+	if int(pt.call("get_hit_count")) != 0:
+		push_error("Expected practice targets to reset to 0 hit")
+		quit(12)
+		return
+	print("[OK] Free Skate 5-target net & reset verified")
+
+	# 5. Verify Free Skate Goalie Practice & Shooter Bot toggle
+	practice_mc.call("toggle_practice_goalie")
+	await process_frame
+	var goalie_lp: Node = practice_mc.get("local_player")
+	if goalie_lp == null or not bool(goalie_lp.get("is_goalie")):
+		push_error("Expected local_player to be Goalie after toggle_practice_goalie()")
+		quit(22)
+		return
+	practice_mc.call("toggle_practice_shooter_bot")
+	await process_frame
+	var shooter: Node = practice_mc.get("_shooter_bot")
+	if shooter == null or not is_instance_valid(shooter):
+		push_error("Expected Shooter Bot to spawn after toggle_practice_shooter_bot()")
+		quit(23)
+		return
+	for i in range(45):
+		await physics_frame
+	print("[OK] Free Skate Goalie Practice & Shooter Bot drill verified")
+
+	# 6. Verify One-Timer Feeder Bot pass does not re-magnet onto feeder stick
+	practice_mc.call("set_practice_drill", "one_timer")
+	await process_frame
+	var feeder: Node = practice_mc.get("_feeder_bot")
+	var ot_lp: Node = practice_mc.get("local_player")
+	var ot_puck: RigidBody3D = practice_mc.get("puck")
+	if feeder == null or not is_instance_valid(feeder) or ot_lp == null or ot_puck == null:
+		push_error("Expected One-Timer Feeder Bot, local_player, and puck")
+		quit(26)
+		return
+	practice_mc.call("_on_call_for_pass", ot_lp)
+	var feeder_min_caller_dist := 999.0
+	var feeder_peak_spd := 0.0
+	for i in range(90):
+		await physics_frame
+		var spd_f := Vector2(ot_puck.linear_velocity.x, ot_puck.linear_velocity.z).length()
+		if spd_f > feeder_peak_spd:
+			feeder_peak_spd = spd_f
+		var df := Vector2(ot_puck.global_position.x - ot_lp.global_position.x, ot_puck.global_position.z - ot_lp.global_position.z).length()
+		if df < feeder_min_caller_dist:
+			feeder_min_caller_dist = df
+	if feeder_peak_spd < 9.5 or feeder_min_caller_dist > 2.6:
+		push_error("Expected One-Timer feeder pass to reach caller without re-magneting (peak>=9.5, min_dist<=2.6), got peak=%.2f min_dist=%.2f" % [feeder_peak_spd, feeder_min_caller_dist])
+		quit(27)
+		return
+	print("[OK] One-Timer Feeder Bot pass verified (peak=%.1f m/s, min caller dist=%.2fm)" % [feeder_peak_spd, feeder_min_caller_dist])
+
 	print("=== ALL HEADLESS CHECKS PASSED! ===")
 	quit(0)
+
+
+func _all_controls_ignore_mouse(node: Node) -> bool:
+	if node is Control and (node as Control).mouse_filter != Control.MOUSE_FILTER_IGNORE:
+		return false
+	for child in node.get_children():
+		if not _all_controls_ignore_mouse(child):
+			return false
+	return true

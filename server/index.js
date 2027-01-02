@@ -4,9 +4,50 @@ const http = require('node:http');
 const { WebSocketServer, WebSocket } = require('ws');
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const MAX_PLAYERS_PER_ROOM = 8;
+const MAX_ACTIVE_PLAYERS = 14; // 5v5 skaters (10) + 2 Goalies + 2 Referees
+const MAX_PLAYERS_PER_ROOM = 64; // 14 active players + anyone who wants to spectate!
 const MAX_ROOMS = 250;
 const HEARTBEAT_MS = 25000;
+
+function getRoomTeamSize(room) {
+  const raw = Number(room.settings && room.settings.team_size);
+  if (Number.isFinite(raw) && raw >= 1) return Math.min(5, Math.max(1, Math.floor(raw)));
+  return 3; // Default 3v3!
+}
+
+function getRoomMaxRefs(room) {
+  const ts = getRoomTeamSize(room);
+  const twoRefs = !(room.settings && room.settings.two_refs === false);
+  return ts >= 5 && twoRefs ? 2 : 1;
+}
+
+function countRoomRoles(room, excludePeerId = -1) {
+  let active = 0;
+  let blueSkaters = 0;
+  let blueGoalies = 0;
+  let coralSkaters = 0;
+  let coralGoalies = 0;
+  let refs = 0;
+  let specs = 0;
+  for (const p of room.peers.values()) {
+    if (p.peerId === excludePeerId) continue;
+    if (p.team === 0) {
+      active++;
+      if (p.isGoalie) blueGoalies++;
+      else blueSkaters++;
+    } else if (p.team === 1) {
+      active++;
+      if (p.isGoalie) coralGoalies++;
+      else coralSkaters++;
+    } else if (p.team === 3) {
+      active++;
+      refs++;
+    } else {
+      specs++;
+    }
+  }
+  return { active, blueSkaters, blueGoalies, coralSkaters, coralGoalies, refs, specs };
+}
 
 function sanitizeName(raw) {
   const cleaned = String(raw || 'Skater')
@@ -63,6 +104,7 @@ function createRelayServer() {
       peerId: p.peerId,
       name: p.name,
       team: p.team,
+      isGoalie: Boolean(p.isGoalie),
       ready: p.ready,
       colorIndex: p.colorIndex,
       isHost: p.peerId === room.hostId,
@@ -242,6 +284,7 @@ function createRelayServer() {
             peerId: 1,
             name,
             team: 0,
+            isGoalie: false,
             ready: true,
             colorIndex: 0,
             ws,
@@ -276,19 +319,30 @@ function createRelayServer() {
 
           const peerId = room.nextPeerId++;
           const name = sanitizeName(msg.name);
-          // Auto-balance team assignment
-          let blueCount = 0;
-          let coralCount = 0;
-          for (const p of room.peers.values()) {
-            if (p.team === 0) blueCount++;
-            else if (p.team === 1) coralCount++;
+          // Joining an in-progress match ALWAYS defaults to Watcher (team = 2 / Spectator)!
+          // In the lobby, auto-balance to a team up to active capacity (max 14 active); overflow joins as Spectator!
+          let team = 2;
+          if (!room.inMatch) {
+            const counts = countRoomRoles(room);
+            const teamSize = getRoomTeamSize(room);
+            if (counts.active < MAX_ACTIVE_PLAYERS) {
+              const blueOpen = counts.blueSkaters < teamSize;
+              const coralOpen = counts.coralSkaters < teamSize;
+              if (blueOpen && coralOpen) {
+                team = counts.blueSkaters <= counts.coralSkaters ? 0 : 1;
+              } else if (blueOpen) {
+                team = 0;
+              } else if (coralOpen) {
+                team = 1;
+              }
+            }
           }
-          const team = blueCount <= coralCount ? 0 : 1;
 
           room.peers.set(peerId, {
             peerId,
             name,
             team,
+            isGoalie: false,
             ready: true,
             colorIndex: (peerId - 1) % 6,
             ws,
@@ -328,10 +382,62 @@ function createRelayServer() {
           if (!peer) return;
 
           if (typeof msg.name === 'string') peer.name = sanitizeName(msg.name);
-          if (msg.team === 0 || msg.team === 1 || msg.team === 2) peer.team = msg.team;
+          const reqTeam = (msg.team === 0 || msg.team === 1 || msg.team === 2 || msg.team === 3) ? msg.team : peer.team;
+          const reqGoalie = (typeof msg.isGoalie === 'boolean') ? (msg.isGoalie && (reqTeam === 0 || reqTeam === 1)) : (peer.isGoalie && (reqTeam === 0 || reqTeam === 1));
+          const counts = countRoomRoles(room, peer.peerId);
+          const teamSize = getRoomTeamSize(room);
+          const maxRefs = getRoomMaxRefs(room);
+          const isHostPeer = peer.peerId === room.hostId;
+          const allowOpenRef = Boolean(room.settings && room.settings.allow_open_ref === true);
+          const allowMidgameTeams = !(room.settings && room.settings.allow_midgame_join_teams === false);
+          let allowMove = true;
+          if (reqTeam !== 2) {
+            if (reqTeam === 3 && !allowOpenRef && !isHostPeer) allowMove = false;
+            else if (room.inMatch && (reqTeam === 0 || reqTeam === 1) && !allowMidgameTeams && !isHostPeer) allowMove = false;
+            else if (counts.active >= MAX_ACTIVE_PLAYERS) allowMove = false;
+            else if (reqTeam === 3 && counts.refs >= maxRefs) allowMove = false;
+            else if (reqTeam === 0 && reqGoalie && counts.blueGoalies >= 1) allowMove = false;
+            else if (reqTeam === 0 && !reqGoalie && counts.blueSkaters >= teamSize) allowMove = false;
+            else if (reqTeam === 1 && reqGoalie && counts.coralGoalies >= 1) allowMove = false;
+            else if (reqTeam === 1 && !reqGoalie && counts.coralSkaters >= teamSize) allowMove = false;
+          }
+          if (allowMove) {
+            peer.team = reqTeam;
+            peer.isGoalie = reqGoalie;
+          }
           if (typeof msg.ready === 'boolean') peer.ready = msg.ready;
           if (Number.isInteger(msg.colorIndex)) peer.colorIndex = Math.abs(msg.colorIndex) % 6;
 
+          const players = serializePeers(room);
+          for (const p of room.peers.values()) {
+            safeSend(p.ws, {
+              type: 'room_updated',
+              hostId: room.hostId,
+              settings: room.settings,
+              inMatch: room.inMatch,
+              players,
+            });
+          }
+          break;
+        }
+
+        case 'assign_ref': {
+          const room = ws._roomCode ? rooms.get(ws._roomCode) : null;
+          if (!room || ws._peerId !== room.hostId) return;
+          const targetId = Number(msg.targetPeerId);
+          const assign = Boolean(msg.assign);
+          const targetPeer = room.peers.get(targetId);
+          if (!targetPeer) return;
+          if (assign) {
+            const counts = countRoomRoles(room, targetId);
+            const maxRefs = getRoomMaxRefs(room);
+            if (counts.active >= MAX_ACTIVE_PLAYERS || counts.refs >= maxRefs) return;
+            targetPeer.team = 3;
+            targetPeer.isGoalie = false;
+          } else {
+            targetPeer.team = 2;
+            targetPeer.isGoalie = false;
+          }
           const players = serializePeers(room);
           for (const p of room.peers.values()) {
             safeSend(p.ws, {
