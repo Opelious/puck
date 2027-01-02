@@ -3,6 +3,7 @@ extends Node
 signal room_ready(code: String, peer_id: int, is_host: bool)
 signal room_updated(players: Array, settings: Dictionary, in_match: bool)
 signal relay_message(from_peer: int, payload: Dictionary)
+signal voice_packet_received(from_peer: int, packet: PackedByteArray)
 signal connection_error(message: String)
 signal disconnected()
 signal ping_updated(ms: int)
@@ -10,6 +11,8 @@ signal lan_games_updated(games: Array)
 
 const DEFAULT_LAN_PORT := 7777
 const LAN_DISCOVERY_PORT := 7778
+const VOICE_PACKET_MAGIC := 0x56
+const VOICE_MAX_PACKET_BYTES := 1024
 
 var is_online: bool = false
 var is_lan: bool = false
@@ -79,8 +82,13 @@ func _process(delta: float) -> void:
 					_pending_action.clear()
 
 			while _socket.get_available_packet_count() > 0:
-				var text := _socket.get_packet().get_string_from_utf8()
-				_handle_message(text)
+				var pkt := _socket.get_packet()
+				var is_str := _socket.was_string_packet()
+				if is_str:
+					_handle_message(pkt.get_string_from_utf8())
+				elif pkt.size() >= 9 and pkt.size() <= VOICE_MAX_PACKET_BYTES and pkt[0] == VOICE_PACKET_MAGIC:
+					var from_peer := int(pkt.decode_u16(1))
+					voice_packet_received.emit(from_peer, pkt)
 
 			_ping_timer += delta
 			if _ping_timer >= 4.0:
@@ -148,7 +156,9 @@ func start_offline_session() -> void:
 		"team": GameConfig.TEAM_BLUE,
 		"isGoalie": false,
 		"ready": true,
-		"colorIndex": 0,
+		"inMenu": false,
+		"colorIndex": GameConfig.helmet_color_index,
+		"appearance": GameConfig.get_local_appearance_dict(),
 		"isHost": true,
 	}]
 
@@ -160,6 +170,8 @@ func host_online_room(player_name: String, settings: Dictionary) -> void:
 		"name": player_name,
 		"version": GameConfig.get_network_version(),
 		"settings": settings.duplicate(true),
+		"colorIndex": GameConfig.helmet_color_index,
+		"appearance": GameConfig.get_local_appearance_dict(),
 	})
 
 
@@ -174,6 +186,8 @@ func join_online_room(code: String, player_name: String) -> void:
 		"code": clean_code,
 		"name": player_name,
 		"version": GameConfig.get_network_version(),
+		"colorIndex": GameConfig.helmet_color_index,
+		"appearance": GameConfig.get_local_appearance_dict(),
 	})
 
 
@@ -212,8 +226,10 @@ func host_lan_room(player_name: String, settings: Dictionary, port: int = DEFAUL
 		"name": player_name.strip_edges() if not player_name.strip_edges().is_empty() else "Skater",
 		"team": GameConfig.TEAM_BLUE,
 		"isGoalie": false,
-		"ready": true,
-		"colorIndex": 0,
+		"ready": false,
+		"inMenu": false,
+		"colorIndex": GameConfig.helmet_color_index,
+		"appearance": GameConfig.get_local_appearance_dict(),
 		"isHost": true,
 	}]
 
@@ -263,6 +279,8 @@ func join_lan_room(address: String, player_name: String, default_port: int = DEF
 		"code": host_ip if target_port == DEFAULT_LAN_PORT else ("%s:%d" % [host_ip, target_port]),
 		"name": player_name.strip_edges() if not player_name.strip_edges().is_empty() else "Skater",
 		"version": GameConfig.get_network_version(),
+		"colorIndex": GameConfig.helmet_color_index,
+		"appearance": GameConfig.get_local_appearance_dict(),
 	})
 
 
@@ -425,22 +443,34 @@ func host_assign_ref(target_peer_id: int, assign_as_ref: bool = true) -> bool:
 	return true
 
 
-func set_local_meta(team: int, ready: bool = true, color_index: int = -1, is_goalie: bool = false) -> void:
+func set_local_ready_state(ready: bool, in_menu: bool = false) -> void:
+	var me := get_local_player_entry()
+	var team := int(me.get("team", GameConfig.TEAM_BLUE))
+	var is_g := bool(me.get("isGoalie", false))
+	var col_idx := int(me.get("colorIndex", GameConfig.helmet_color_index))
+	set_local_meta(team, ready, col_idx, is_g, in_menu)
+
+
+func set_local_meta(team: int, ready: bool = true, color_index: int = -1, is_goalie: bool = false, in_menu: bool = false) -> void:
 	var clean_goalie := is_goalie and (team == GameConfig.TEAM_BLUE or team == GameConfig.TEAM_CORAL)
+	var eff_color := color_index if color_index >= 0 else GameConfig.helmet_color_index
+	var local_app := GameConfig.get_local_appearance_dict()
 	if not is_online:
 		if room_players.size() > 0:
 			if not can_peer_take_role(local_peer_id, team, clean_goalie, is_host):
 				return
+			room_players[0]["name"] = GameConfig.player_name
 			room_players[0]["team"] = team
 			room_players[0]["isGoalie"] = clean_goalie
 			room_players[0]["ready"] = ready
-			if color_index >= 0:
-				room_players[0]["colorIndex"] = color_index
+			room_players[0]["inMenu"] = in_menu
+			room_players[0]["colorIndex"] = eff_color
+			room_players[0]["appearance"] = local_app
 			room_updated.emit(room_players, GameConfig.match_settings, room_in_match)
 		return
 
 	if _lan_server != null:
-		_lan_update_peer_meta(local_peer_id, GameConfig.player_name, team, ready, color_index, clean_goalie)
+		_lan_update_peer_meta(local_peer_id, GameConfig.player_name, team, ready, eff_color, clean_goalie, local_app, in_menu)
 		return
 
 	var msg := {
@@ -449,9 +479,10 @@ func set_local_meta(team: int, ready: bool = true, color_index: int = -1, is_goa
 		"team": team,
 		"isGoalie": clean_goalie,
 		"ready": ready,
+		"inMenu": in_menu,
+		"colorIndex": eff_color,
+		"appearance": local_app,
 	}
-	if color_index >= 0:
-		msg["colorIndex"] = color_index
 	_send_raw(msg)
 	if team == GameConfig.TEAM_REFEREE or clean_goalie:
 		if can_peer_take_role(local_peer_id, team, clean_goalie, is_host):
@@ -466,6 +497,7 @@ func set_local_meta(team: int, ready: bool = true, color_index: int = -1, is_goa
 
 
 func update_room_settings(settings: Dictionary, in_match: bool) -> void:
+	var was_in_match := room_in_match
 	GameConfig.match_settings = settings.duplicate(true)
 	room_in_match = in_match
 	if not is_online:
@@ -474,6 +506,10 @@ func update_room_settings(settings: Dictionary, in_match: bool) -> void:
 	if not is_host:
 		return
 	if _lan_server != null:
+		if was_in_match and not in_match:
+			for p in room_players:
+				p["ready"] = false
+				p["inMenu"] = false
 		_lan_broadcast({
 			"type": "room_updated",
 			"hostId": host_peer_id,
@@ -494,15 +530,17 @@ func send_relay(payload: Dictionary, to_peer: int = 0) -> void:
 	if not is_online:
 		return
 	if _lan_server != null:
+		var kind := str(payload.get("kind", ""))
+		var droppable := (kind == "snap" or kind == "inp" or kind == "ref_state")
 		var msg := {
 			"type": "relay",
 			"from": local_peer_id,
 			"payload": payload,
 		}
 		if to_peer == 0:
-			_lan_broadcast(msg)
+			_lan_broadcast(msg, -1, droppable)
 		elif _lan_clients.has(to_peer):
-			_lan_send_to_peer(to_peer, msg)
+			_lan_send_to_peer(to_peer, msg, droppable)
 		return
 	if _socket == null or _socket.get_ready_state() != WebSocketPeer.STATE_OPEN:
 		return
@@ -515,6 +553,26 @@ func send_relay(payload: Dictionary, to_peer: int = 0) -> void:
 		"to": to_peer,
 		"payload": payload,
 	})
+
+
+func send_voice_packet(packet: PackedByteArray) -> void:
+	if not is_online or packet.size() < 9 or packet.size() > VOICE_MAX_PACKET_BYTES:
+		return
+	if packet[0] != VOICE_PACKET_MAGIC:
+		return
+	if _lan_server != null:
+		var out := packet.duplicate()
+		out.encode_u16(1, local_peer_id & 0xFFFF)
+		for pid in _lan_clients.keys():
+			var ws: WebSocketPeer = _lan_clients[pid]
+			if ws != null and ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
+				ws.send(out, WebSocketPeer.WRITE_MODE_BINARY)
+		return
+	if _socket == null or _socket.get_ready_state() != WebSocketPeer.STATE_OPEN:
+		return
+	if _socket.get_current_outbound_buffered_amount() > 98304:
+		return
+	_socket.send(packet, WebSocketPeer.WRITE_MODE_BINARY)
 
 
 func get_local_player_entry() -> Dictionary:
@@ -590,7 +648,7 @@ func _step_lan_host(delta: float) -> void:
 							_lan_pending_peers.remove_at(i)
 							promoted = true
 							break
-						_lan_promote_peer(ws, str(msg.get("name", "Skater")))
+						_lan_promote_peer(ws, str(msg.get("name", "Skater")), msg.get("appearance", null), int(msg.get("colorIndex", -1)))
 						_lan_pending_peers.remove_at(i)
 						promoted = true
 						break
@@ -610,10 +668,22 @@ func _step_lan_host(delta: float) -> void:
 		var st := ws.get_ready_state()
 		if st == WebSocketPeer.STATE_OPEN:
 			while ws.get_available_packet_count() > 0:
-				var txt := ws.get_packet().get_string_from_utf8()
-				if _lan_handle_client_message(int(pid), txt):
-					disconnected_ids.append(int(pid))
-					break
+				var pkt := ws.get_packet()
+				var is_str := ws.was_string_packet()
+				if is_str:
+					if _lan_handle_client_message(int(pid), pkt.get_string_from_utf8()):
+						disconnected_ids.append(int(pid))
+						break
+				elif pkt.size() >= 9 and pkt.size() <= VOICE_MAX_PACKET_BYTES and pkt[0] == VOICE_PACKET_MAGIC:
+					var out := pkt.duplicate()
+					out.encode_u16(1, int(pid) & 0xFFFF)
+					voice_packet_received.emit(int(pid), out)
+					for other_pid in _lan_clients.keys():
+						if int(other_pid) == int(pid):
+							continue
+						var other_ws: WebSocketPeer = _lan_clients[other_pid]
+						if other_ws != null and other_ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
+							other_ws.send(out, WebSocketPeer.WRITE_MODE_BINARY)
 		elif st == WebSocketPeer.STATE_CLOSED:
 			disconnected_ids.append(int(pid))
 
@@ -627,7 +697,7 @@ func _step_lan_host(delta: float) -> void:
 		_send_lan_beacon()
 
 
-func _lan_promote_peer(ws: WebSocketPeer, pname: String) -> void:
+func _lan_promote_peer(ws: WebSocketPeer, pname: String, raw_app: Variant = null, raw_color: int = -1) -> void:
 	var pid := _lan_next_peer_id
 	_lan_next_peer_id += 1
 	_lan_clients[pid] = ws
@@ -651,13 +721,18 @@ func _lan_promote_peer(ws: WebSocketPeer, pname: String) -> void:
 	var clean_name := pname.strip_edges()
 	if clean_name.is_empty():
 		clean_name = "Skater%d" % pid
+	var fallback_col := (pid - 1) % GameConfig.AVATAR_ACCESSORY_PALETTE.size()
+	var eff_col := clampi(raw_color, 0, GameConfig.AVATAR_ACCESSORY_PALETTE.size() - 1) if raw_color >= 0 else fallback_col
+	var clean_app := GameConfig.sanitize_appearance_dict(raw_app, eff_col)
 	room_players.append({
 		"peerId": pid,
 		"name": clean_name,
 		"team": assign_team,
 		"isGoalie": false,
-		"ready": true,
-		"colorIndex": (pid - 1) % GameConfig.AVATAR_ACCESSORY_PALETTE.size(),
+		"ready": false,
+		"inMenu": false,
+		"colorIndex": int(clean_app["hc"]),
+		"appearance": clean_app,
 		"isHost": false,
 	})
 
@@ -694,9 +769,11 @@ func _lan_handle_client_message(from_peer: int, text: String) -> bool:
 				from_peer,
 				str(msg.get("name", "")),
 				int(msg.get("team", -1)),
-				bool(msg.get("ready", true)),
+				bool(msg.get("ready", false)),
 				int(msg.get("colorIndex", -1)),
-				bool(msg.get("isGoalie", false))
+				bool(msg.get("isGoalie", false)),
+				msg.get("appearance", null),
+				bool(msg.get("inMenu", false))
 			)
 		"assign_ref":
 			if from_peer == host_peer_id:
@@ -741,7 +818,7 @@ func _lan_host_assign_ref(target_peer_id: int, assign_as_ref: bool) -> bool:
 	return true
 
 
-func _lan_update_peer_meta(pid: int, pname: String, team: int, ready: bool, color_index: int, is_goalie: bool = false) -> void:
+func _lan_update_peer_meta(pid: int, pname: String, team: int, ready: bool, color_index: int, is_goalie: bool = false, raw_app: Variant = null, in_menu: bool = false) -> void:
 	for p in room_players:
 		if int(p.get("peerId", -1)) == pid:
 			if not pname.strip_edges().is_empty():
@@ -752,8 +829,13 @@ func _lan_update_peer_meta(pid: int, pname: String, team: int, ready: bool, colo
 					p["team"] = team
 					p["isGoalie"] = want_g
 			p["ready"] = ready
+			p["inMenu"] = in_menu
 			if color_index >= 0:
-				p["colorIndex"] = color_index
+				p["colorIndex"] = clampi(color_index, 0, GameConfig.AVATAR_ACCESSORY_PALETTE.size() - 1)
+			if typeof(raw_app) == TYPE_DICTIONARY:
+				var clean_app := GameConfig.sanitize_appearance_dict(raw_app, int(p.get("colorIndex", 0)))
+				p["appearance"] = clean_app
+				p["colorIndex"] = int(clean_app["hc"])
 			break
 	_lan_broadcast({
 		"type": "room_updated",
@@ -783,15 +865,17 @@ func _lan_remove_peer(pid: int) -> void:
 	room_updated.emit(room_players, GameConfig.match_settings, room_in_match)
 
 
-func _lan_send_to_peer(pid: int, data: Dictionary) -> void:
+func _lan_send_to_peer(pid: int, data: Dictionary, droppable: bool = false) -> void:
 	if not _lan_clients.has(pid):
 		return
 	var ws: WebSocketPeer = _lan_clients[pid]
 	if ws != null and ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
+		if droppable and ws.get_current_outbound_buffered_amount() > 65536:
+			return
 		ws.send_text(JSON.stringify(data))
 
 
-func _lan_broadcast(data: Dictionary, exclude_peer: int = -1) -> void:
+func _lan_broadcast(data: Dictionary, exclude_peer: int = -1, droppable: bool = false) -> void:
 	if _lan_clients.is_empty():
 		return
 	var encoded := JSON.stringify(data)
@@ -800,6 +884,8 @@ func _lan_broadcast(data: Dictionary, exclude_peer: int = -1) -> void:
 			continue
 		var ws: WebSocketPeer = _lan_clients[pid]
 		if ws != null and ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
+			if droppable and ws.get_current_outbound_buffered_amount() > 65536:
+				continue
 			ws.send_text(encoded)
 
 

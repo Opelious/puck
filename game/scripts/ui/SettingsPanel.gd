@@ -37,6 +37,15 @@ var _res_scale_slider: HSlider
 # Audio controls
 var _vol_lbl: Label
 var _vol_slider: HSlider
+var _voice_enable_btn: Button
+var _voice_channel_btn: Button
+var _voice_mode_btn: Button
+var _voice_vol_lbl: Label
+var _voice_vol_slider: HSlider
+var _voice_device_opt: OptionButton
+var _voice_vad_lbl: Label
+var _voice_vad_slider: HSlider
+var _voice_meter_bar: ProgressBar
 
 # Controls controls
 var _ctrl_status_lbl: Label
@@ -329,7 +338,118 @@ func _build_audio_page() -> VBoxContainer:
 	)
 	page.add_child(test_sfx_btn)
 
+	page.add_child(_make_section_hdr("PROXIMITY VOICE CHAT"))
+
+	var v_row := HBoxContainer.new()
+	v_row.add_theme_constant_override("separation", 8)
+	page.add_child(v_row)
+
+	_voice_enable_btn = Button.new()
+	_voice_enable_btn.name = "SettingsVoiceEnableButton"
+	_voice_enable_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_voice_enable_btn.pressed.connect(func() -> void:
+		SoundSynth.play_sfx("ui_pop")
+		GameConfig.voice_enabled = not GameConfig.voice_enabled
+		VoiceChatManager.apply_voice_volume()
+		GameConfig.save_settings()
+		refresh()
+	)
+	v_row.add_child(_voice_enable_btn)
+
+	_voice_channel_btn = Button.new()
+	_voice_channel_btn.name = "SettingsVoiceChannelButton"
+	_voice_channel_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_voice_channel_btn.pressed.connect(func() -> void:
+		SoundSynth.play_sfx("ui_pop")
+		VoiceChatManager.set_team_only(not GameConfig.voice_team_only)
+		refresh()
+	)
+	v_row.add_child(_voice_channel_btn)
+
+	_voice_mode_btn = Button.new()
+	_voice_mode_btn.name = "SettingsVoiceModeButton"
+	_voice_mode_btn.pressed.connect(func() -> void:
+		SoundSynth.play_sfx("ui_pop")
+		GameConfig.voice_mode = "open" if GameConfig.voice_mode == "ptt" else "ptt"
+		GameConfig.save_settings()
+		VoiceChatManager.mic_state_changed.emit()
+		refresh()
+	)
+	page.add_child(_voice_mode_btn)
+
+	_voice_vol_lbl = _make_slider_lbl()
+	page.add_child(_voice_vol_lbl)
+
+	_voice_vol_slider = HSlider.new()
+	_voice_vol_slider.name = "SettingsVoiceVolumeSlider"
+	_voice_vol_slider.min_value = 0.0
+	_voice_vol_slider.max_value = 1.5
+	_voice_vol_slider.step = 0.05
+	_voice_vol_slider.value_changed.connect(func(v: float) -> void:
+		GameConfig.voice_volume = v
+		VoiceChatManager.apply_voice_volume()
+		GameConfig.save_settings()
+		_update_slider_labels()
+	)
+	page.add_child(_voice_vol_slider)
+
+	var dev_row := HBoxContainer.new()
+	dev_row.add_theme_constant_override("separation", 8)
+	page.add_child(dev_row)
+
+	var dev_lbl := _make_slider_lbl()
+	dev_lbl.text = "Microphone:"
+	dev_row.add_child(dev_lbl)
+
+	_voice_device_opt = OptionButton.new()
+	_voice_device_opt.name = "SettingsVoiceDeviceOption"
+	_voice_device_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_voice_device_opt.clip_text = true
+	_voice_device_opt.item_selected.connect(func(idx: int) -> void:
+		var dname := _voice_device_opt.get_item_text(idx)
+		VoiceChatManager.set_input_device(dname)
+		GameConfig.save_settings()
+	)
+	dev_row.add_child(_voice_device_opt)
+
+	_voice_vad_lbl = _make_slider_lbl()
+	page.add_child(_voice_vad_lbl)
+
+	_voice_vad_slider = HSlider.new()
+	_voice_vad_slider.name = "SettingsVoiceThresholdSlider"
+	_voice_vad_slider.min_value = 0.005
+	_voice_vad_slider.max_value = 0.12
+	_voice_vad_slider.step = 0.005
+	_voice_vad_slider.value_changed.connect(func(v: float) -> void:
+		GameConfig.voice_vad_threshold = v
+		GameConfig.save_settings()
+		_update_slider_labels()
+	)
+	page.add_child(_voice_vad_slider)
+
+	var meter_row := HBoxContainer.new()
+	meter_row.add_theme_constant_override("separation", 8)
+	page.add_child(meter_row)
+
+	var meter_lbl := _make_slider_lbl()
+	meter_lbl.text = "Mic Level:"
+	meter_row.add_child(meter_lbl)
+
+	_voice_meter_bar = ProgressBar.new()
+	_voice_meter_bar.name = "SettingsMicLevelBar"
+	_voice_meter_bar.min_value = 0.0
+	_voice_meter_bar.max_value = 100.0
+	_voice_meter_bar.show_percentage = false
+	_voice_meter_bar.custom_minimum_size = Vector2(0, 14)
+	_voice_meter_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	meter_row.add_child(_voice_meter_bar)
+
 	return page
+
+
+func _process(_delta: float) -> void:
+	if _voice_meter_bar != null and _active_tab == "audio" and is_visible_in_tree():
+		_voice_meter_bar.value = clampf(VoiceChatManager.local_mic_level * 100.0, 0.0, 100.0)
 
 
 func _build_controls_page() -> VBoxContainer:
@@ -492,6 +612,30 @@ func refresh() -> void:
 		_res_scale_slider.set_value_no_signal(GameConfig.graphics_render_scale)
 	if _vol_slider != null:
 		_vol_slider.set_value_no_signal(GameConfig.master_volume)
+	if _voice_enable_btn != null:
+		_voice_enable_btn.text = "Voice Chat: %s" % ("ON" if GameConfig.voice_enabled else "OFF")
+		UIStyle.style_button(_voice_enable_btn, Color(0.16, 0.74, 0.60) if GameConfig.voice_enabled else Color(0.62, 0.70, 0.78), Color.WHITE, 12)
+	if _voice_channel_btn != null:
+		_voice_channel_btn.text = "Channel: %s" % ("TEAM ONLY" if GameConfig.voice_team_only else "ALL PROXIMITY")
+		UIStyle.style_button(_voice_channel_btn, Color(0.24, 0.56, 0.94) if GameConfig.voice_team_only else Color(0.22, 0.68, 0.78), Color.WHITE, 12)
+	if _voice_mode_btn != null:
+		var is_ptt := (GameConfig.voice_mode != "open")
+		_voice_mode_btn.text = "Mic Mode: %s  (M = Mute)" % ("PUSH-TO-TALK (%s)" % GameConfig.get_glyph("voice_ptt") if is_ptt else "OPEN MIC (VAD)")
+		UIStyle.style_button(_voice_mode_btn, Color(0.32, 0.54, 0.90) if is_ptt else Color(0.92, 0.56, 0.22), Color.WHITE, 12)
+	if _voice_vol_slider != null:
+		_voice_vol_slider.set_value_no_signal(GameConfig.voice_volume)
+	if _voice_vad_slider != null:
+		_voice_vad_slider.set_value_no_signal(GameConfig.voice_vad_threshold)
+	if _voice_device_opt != null:
+		_voice_device_opt.clear()
+		var devs := VoiceChatManager.get_available_input_devices()
+		var sel_idx := 0
+		for i in range(devs.size()):
+			_voice_device_opt.add_item(devs[i], i)
+			if devs[i] == GameConfig.voice_input_device:
+				sel_idx = i
+		if devs.size() > 0:
+			_voice_device_opt.select(sel_idx)
 	if _mouse_sens_slider != null:
 		_mouse_sens_slider.set_value_no_signal(GameConfig.mouse_sensitivity)
 	if _ctrl_sens_slider != null:
@@ -527,6 +671,10 @@ func _update_slider_labels() -> void:
 		_res_scale_lbl.text = "3D Render Scale: %d%%" % int(round(GameConfig.graphics_render_scale * 100.0))
 	if _vol_lbl != null:
 		_vol_lbl.text = "Master Volume: %d%%" % int(round(GameConfig.master_volume * 100.0))
+	if _voice_vol_lbl != null:
+		_voice_vol_lbl.text = "Voice Chat Volume: %d%%" % int(round(GameConfig.voice_volume * 100.0))
+	if _voice_vad_lbl != null:
+		_voice_vad_lbl.text = "Open Mic Sensitivity Threshold: %d%%" % int(round((GameConfig.voice_vad_threshold / 0.12) * 100.0))
 	if _mouse_sens_lbl != null:
 		_mouse_sens_lbl.text = "Mouse Sensitivity: %.1fx" % (GameConfig.mouse_sensitivity / 0.0024)
 	if _ctrl_sens_lbl != null:

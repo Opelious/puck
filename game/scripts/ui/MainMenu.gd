@@ -7,6 +7,7 @@ signal training_requested(track_id: String, lesson_idx: int)
 
 const SettingsPanelScript := preload("res://scripts/ui/SettingsPanel.gd")
 const TrainingCatalogScript := preload("res://scripts/game/TrainingCatalog.gd")
+const CustomizationStudioScript := preload("res://scripts/ui/CustomizationStudio.gd")
 
 const LOGO_ARTIST_PATH := "res://assets/art/puck_pop_logo.png"
 const LOGO_AI_FALLBACK_PATH := "res://assets/ai_generated/puck_pop_logo_ai.png"
@@ -24,18 +25,12 @@ var _training_start_btn: Button
 var _training_active_track: String = "general"
 var _title_banner: Control
 var _left_card: PanelContainer
-var _customize_box: VBoxContainer
+var _customize_studio: VBoxContainer
 var _settings_panel: VBoxContainer
 var _practice_desc_lbl: Label
 var _solo_open_btn: Button
 var _friends_open_btn: Button
 var _practice_open_btn: Button
-var _cust_career_lbl: Label
-var _cust_num_lbl: Label
-var _cust_helmet_btn: Button
-var _cust_acc_btn: Button
-var _cust_tape_btn: Button
-var _cust_hand_btn: Button
 var _code_input: LineEdit
 var _relay_input: LineEdit
 var _lan_ip_input: LineEdit
@@ -111,7 +106,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			or (_friends_picker_box != null and _friends_picker_box.visible) \
 			or (_practice_picker_box != null and _practice_picker_box.visible) \
 			or (_training_picker_box != null and _training_picker_box.visible) \
-			or (_customize_box != null and _customize_box.visible) \
+			or (_customize_studio != null and _customize_studio.visible) \
 			or (_settings_panel != null and _settings_panel.visible):
 			SoundSynth.play_sfx("ui_pop", -3.0, 0.92)
 			_show_left_panel("main")
@@ -560,136 +555,16 @@ func _build_ui() -> void:
 	)
 	_practice_picker_box.add_child(prac_back_btn)
 
-	# 4. INLINE SKATER CUSTOMIZATION PANEL (Skater Name, Career Profile, Jersey #, Helmet, Headgear, Tape, Handedness)
-	_customize_box = VBoxContainer.new()
-	_customize_box.name = "CustomizeBox"
-	_customize_box.add_theme_constant_override("separation", 9)
-	_customize_box.visible = false
-	left_vb.add_child(_customize_box)
-
-	var cust_hdr := Label.new()
-	cust_hdr.text = "CUSTOMIZE YOUR SKATER & PROFILE"
-	cust_hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	cust_hdr.add_theme_font_size_override("font_size", 14)
-	cust_hdr.add_theme_color_override("font_color", Color(0.14, 0.64, 0.50))
-	_customize_box.add_child(cust_hdr)
-
-	var name_row := HBoxContainer.new()
-	name_row.name = "SkaterNameRow"
-	name_row.add_theme_constant_override("separation", 10)
-	_customize_box.add_child(name_row)
-
-	var name_lbl := Label.new()
-	name_lbl.text = "Skater Name:"
-	name_lbl.add_theme_font_size_override("font_size", 15)
-	name_lbl.add_theme_color_override("font_color", Color(0.16, 0.25, 0.4))
-	name_row.add_child(name_lbl)
-
-	_name_input = LineEdit.new()
-	_name_input.name = "SkaterNameInput"
-	_name_input.text = GameConfig.player_name
-	_name_input.max_length = 18
-	_name_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	UIStyle.style_input(_name_input)
-	_name_input.text_changed.connect(func(t: String) -> void:
-		GameConfig.player_name = t.strip_edges() if not t.strip_edges().is_empty() else "Skater"
-		GameConfig.save_settings()
+	# 4. LIVE 3D SKATER, GOALIE & REFEREE CUSTOMIZATION STUDIO
+	_customize_studio = CustomizationStudioScript.new()
+	_customize_studio.visible = false
+	_customize_studio.appearance_changed.connect(func(_app: Dictionary) -> void:
 		_refresh_customize_ui()
 	)
-	name_row.add_child(_name_input)
-
-	_cust_career_lbl = Label.new()
-	_cust_career_lbl.name = "CareerProfileLabel"
-	_cust_career_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_cust_career_lbl.add_theme_font_size_override("font_size", 12)
-	_cust_career_lbl.add_theme_color_override("font_color", Color(0.28, 0.42, 0.58))
-	_customize_box.add_child(_cust_career_lbl)
-
-	var num_row := HBoxContainer.new()
-	num_row.add_theme_constant_override("separation", 8)
-	_customize_box.add_child(num_row)
-
-	var num_minus := Button.new()
-	num_minus.name = "JerseyNumMinus"
-	num_minus.text = " - "
-	UIStyle.style_button(num_minus, Color(0.76, 0.82, 0.90), Color(0.16, 0.24, 0.36), 16)
-	num_minus.pressed.connect(func() -> void:
-		SoundSynth.play_sfx("ui_pop")
-		GameConfig.jersey_number = 99 if GameConfig.jersey_number <= 1 else (GameConfig.jersey_number - 1)
-		GameConfig.save_settings()
-		_refresh_customize_ui()
-	)
-	num_row.add_child(num_minus)
-
-	_cust_num_lbl = Label.new()
-	_cust_num_lbl.name = "JerseyNumLabel"
-	_cust_num_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_cust_num_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_cust_num_lbl.add_theme_font_size_override("font_size", 18)
-	_cust_num_lbl.add_theme_color_override("font_color", Color(0.14, 0.26, 0.42))
-	num_row.add_child(_cust_num_lbl)
-
-	var num_plus := Button.new()
-	num_plus.name = "JerseyNumPlus"
-	num_plus.text = " + "
-	UIStyle.style_button(num_plus, Color(0.76, 0.82, 0.90), Color(0.16, 0.24, 0.36), 16)
-	num_plus.pressed.connect(func() -> void:
-		SoundSynth.play_sfx("ui_pop")
-		GameConfig.jersey_number = 1 if GameConfig.jersey_number >= 99 else (GameConfig.jersey_number + 1)
-		GameConfig.save_settings()
-		_refresh_customize_ui()
-	)
-	num_row.add_child(num_plus)
-
-	_cust_helmet_btn = Button.new()
-	_cust_helmet_btn.name = "HelmetColorButton"
-	_cust_helmet_btn.pressed.connect(func() -> void:
-		SoundSynth.play_sfx("ui_pop")
-		GameConfig.helmet_color_index = (GameConfig.helmet_color_index + 1) % GameConfig.AVATAR_ACCESSORY_PALETTE.size()
-		GameConfig.save_settings()
-		_refresh_customize_ui()
-	)
-	_customize_box.add_child(_cust_helmet_btn)
-
-	_cust_acc_btn = Button.new()
-	_cust_acc_btn.name = "AccessoryStyleButton"
-	_cust_acc_btn.pressed.connect(func() -> void:
-		SoundSynth.play_sfx("ui_pop")
-		GameConfig.accessory_style = (GameConfig.accessory_style + 1) % GameConfig.ACCESSORY_STYLES.size()
-		GameConfig.save_settings()
-		_refresh_customize_ui()
-	)
-	_customize_box.add_child(_cust_acc_btn)
-
-	_cust_tape_btn = Button.new()
-	_cust_tape_btn.name = "StickTapeButton"
-	_cust_tape_btn.pressed.connect(func() -> void:
-		SoundSynth.play_sfx("ui_pop")
-		GameConfig.stick_tape_index = (GameConfig.stick_tape_index + 1) % GameConfig.STICK_TAPE_COLORS.size()
-		GameConfig.save_settings()
-		_refresh_customize_ui()
-	)
-	_customize_box.add_child(_cust_tape_btn)
-
-	_cust_hand_btn = Button.new()
-	_cust_hand_btn.name = "HandednessButton"
-	_cust_hand_btn.pressed.connect(func() -> void:
-		SoundSynth.play_sfx("ui_pop")
-		GameConfig.left_handed = not GameConfig.left_handed
-		GameConfig.save_settings()
-		_refresh_customize_ui()
-	)
-	_customize_box.add_child(_cust_hand_btn)
-
-	var cust_back_btn := Button.new()
-	cust_back_btn.name = "CustomizeBackButton"
-	cust_back_btn.text = "← BACK"
-	UIStyle.style_button(cust_back_btn, Color(0.76, 0.82, 0.90), Color(0.18, 0.28, 0.42), 14)
-	cust_back_btn.pressed.connect(func() -> void:
-		SoundSynth.play_sfx("ui_pop", -3.0, 0.92)
+	_customize_studio.close_requested.connect(func() -> void:
 		_show_left_panel("main")
 	)
-	_customize_box.add_child(cust_back_btn)
+	left_vb.add_child(_customize_studio)
 
 	# 5. INLINE TABBED SETTINGS PANEL (Display, Graphics, Audio, Controls, VR)
 	_settings_panel = SettingsPanelScript.new()
@@ -714,20 +589,10 @@ func _build_ui() -> void:
 	online_hdr.add_theme_color_override("font_color", Color(0.95, 0.34, 0.50))
 	_friends_picker_box.add_child(online_hdr)
 
-	# Mode switcher: direct LAN / Wi-Fi (zero cloud!) vs Online Cloud Relay
+	# Mode switcher: Online Cloud Relay (default) vs direct LAN / Wi-Fi
 	var tab_row := HBoxContainer.new()
 	tab_row.add_theme_constant_override("separation", 8)
 	_friends_picker_box.add_child(tab_row)
-
-	_lan_tab_btn = Button.new()
-	_lan_tab_btn.name = "LanTabButton"
-	_lan_tab_btn.text = "LAN / WI-FI (LOCAL)"
-	_lan_tab_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_lan_tab_btn.pressed.connect(func() -> void:
-		SoundSynth.play_sfx("ui_pop")
-		_select_mp_tab(true)
-	)
-	tab_row.add_child(_lan_tab_btn)
 
 	_online_tab_btn = Button.new()
 	_online_tab_btn.name = "OnlineTabButton"
@@ -738,6 +603,16 @@ func _build_ui() -> void:
 		_select_mp_tab(false)
 	)
 	tab_row.add_child(_online_tab_btn)
+
+	_lan_tab_btn = Button.new()
+	_lan_tab_btn.name = "LanTabButton"
+	_lan_tab_btn.text = "LAN / WI-FI (LOCAL)"
+	_lan_tab_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lan_tab_btn.pressed.connect(func() -> void:
+		SoundSynth.play_sfx("ui_pop")
+		_select_mp_tab(true)
+	)
+	tab_row.add_child(_lan_tab_btn)
 
 	# --- LAN / WI-FI SECTION (Direct local play, no internet or cloud server needed!) ---
 	_lan_section = VBoxContainer.new()
@@ -790,6 +665,7 @@ func _build_ui() -> void:
 	_friends_picker_box.add_child(_online_section)
 
 	var host_btn := Button.new()
+	host_btn.name = "HostOnlineButton"
 	host_btn.text = "HOST ONLINE ROOM (GET CODE)"
 	UIStyle.style_button(host_btn, Color(1.0, 0.42, 0.56))
 	host_btn.pressed.connect(_on_host_pressed)
@@ -847,7 +723,7 @@ func _build_ui() -> void:
 	_status_label.visible = false
 	left_vb.add_child(_status_label)
 
-	_select_mp_tab(true)
+	_select_mp_tab(false)
 	_status_label.visible = false
 
 	# Compact bottom-left quick controls hint pill (press H in-game for full role-aware guide!)
@@ -921,9 +797,14 @@ func _build_ui() -> void:
 
 func _show_left_panel(panel_name: String) -> void:
 	if _title_banner != null:
-		_title_banner.visible = (panel_name != "settings")
+		_title_banner.visible = (panel_name != "settings" and panel_name != "customize")
 	if _left_card != null:
-		_left_card.custom_minimum_size = Vector2(580 if panel_name == "settings" else 500, 0)
+		if panel_name == "customize":
+			_left_card.custom_minimum_size = Vector2(900, 520)
+		elif panel_name == "settings":
+			_left_card.custom_minimum_size = Vector2(580, 0)
+		else:
+			_left_card.custom_minimum_size = Vector2(500, 0)
 	if _main_modes_box != null:
 		_main_modes_box.visible = (panel_name == "main")
 	if _solo_picker_box != null:
@@ -936,8 +817,8 @@ func _show_left_panel(panel_name: String) -> void:
 		_training_picker_box.visible = (panel_name == "training")
 		if panel_name == "training":
 			_select_training_track(_training_active_track)
-	if _customize_box != null:
-		_customize_box.visible = (panel_name == "customize")
+	if _customize_studio != null:
+		_customize_studio.visible = (panel_name == "customize")
 	if _settings_panel != null:
 		_settings_panel.visible = (panel_name == "settings")
 		if panel_name == "settings":
@@ -953,11 +834,13 @@ func _show_left_panel(panel_name: String) -> void:
 		if first_btn != null:
 			first_btn.call_deferred("grab_focus")
 	elif panel_name == "friends":
-		_select_mp_tab(_lan_section == null or _lan_section.visible)
+		var show_lan := (_lan_section != null and _lan_section.visible)
+		_select_mp_tab(show_lan)
 		if _friends_picker_box != null:
-			var host_lan := _friends_picker_box.find_child("HostLanButton", true, false) as Button
-			if host_lan != null:
-				host_lan.call_deferred("grab_focus")
+			var target_btn_name := "HostLanButton" if show_lan else "HostOnlineButton"
+			var focus_btn := _friends_picker_box.find_child(target_btn_name, true, false) as Button
+			if focus_btn != null:
+				focus_btn.call_deferred("grab_focus")
 	elif panel_name == "practice" and _practice_picker_box != null:
 		var first_drill := _practice_picker_box.find_child("PracticeDrill_target_sniping", true, false) as Button
 		if first_drill != null:
@@ -966,10 +849,9 @@ func _show_left_panel(panel_name: String) -> void:
 		_training_start_btn.call_deferred("grab_focus")
 	elif panel_name == "settings" and _settings_panel != null:
 		_settings_panel.call_deferred("focus_default")
-	elif panel_name == "customize":
-		_refresh_customize_ui()
-		if _name_input != null:
-			_name_input.call_deferred("grab_focus")
+	elif panel_name == "customize" and _customize_studio != null:
+		_customize_studio.open_for_context("skater", GameConfig.TEAM_BLUE)
+		_customize_studio.focus_default()
 
 
 func _select_training_track(track_id: String) -> void:
@@ -1018,39 +900,6 @@ func _select_training_track(track_id: String) -> void:
 
 
 func _refresh_customize_ui() -> void:
-	if _cust_career_lbl != null:
-		var ps: Dictionary = GameConfig.profile_stats
-		var gp := int(ps.get("matches_played", 0))
-		if gp > 0:
-			var ref_str := ("  •  Best Ref: %s" % str(ps["best_ref_grade"])) if not str(ps.get("best_ref_grade", "")).is_empty() else ""
-			_cust_career_lbl.text = "Career: %d GP  •  %d W  •  %d G  •  %d A  •  %d SV  •  %d HIT%s" % [
-				gp, int(ps.get("matches_won", 0)), int(ps.get("career_goals", 0)),
-				int(ps.get("career_assists", 0)), int(ps.get("career_saves", 0)), int(ps.get("career_hits", 0)), ref_str
-			]
-		else:
-			_cust_career_lbl.text = "Profile & settings auto-save to this device!"
-	if _cust_num_lbl != null:
-		_cust_num_lbl.text = "JERSEY NUMBER:  #%d" % GameConfig.jersey_number
-	if _cust_helmet_btn != null:
-		var hnames := ["Gold", "Mint", "Lavender", "Tangerine", "Cyan", "Pink"]
-		var hi := GameConfig.helmet_color_index % GameConfig.AVATAR_ACCESSORY_PALETTE.size()
-		var hcol: Color = GameConfig.AVATAR_ACCESSORY_PALETTE[hi]
-		_cust_helmet_btn.text = "HELMET COLOR:  %s" % hnames[hi % hnames.size()].to_upper()
-		UIStyle.style_button(_cust_helmet_btn, hcol, Color(0.12, 0.18, 0.28), 14)
-	if _cust_acc_btn != null:
-		var ai := GameConfig.accessory_style % GameConfig.ACCESSORY_STYLES.size()
-		_cust_acc_btn.text = "HEADGEAR:  %s" % str(GameConfig.ACCESSORY_STYLES[ai]).to_upper()
-		UIStyle.style_button(_cust_acc_btn, Color(0.24, 0.68, 0.96), Color.WHITE, 14)
-	if _cust_tape_btn != null:
-		var ti := GameConfig.stick_tape_index % GameConfig.STICK_TAPE_COLORS.size()
-		var tent: Dictionary = GameConfig.STICK_TAPE_COLORS[ti]
-		var tcol: Color = tent["color"]
-		var is_dark := tcol.get_luminance() < 0.45
-		_cust_tape_btn.text = "STICK TAPE:  %s" % str(tent["name"]).to_upper()
-		UIStyle.style_button(_cust_tape_btn, tcol, Color.WHITE if is_dark else Color(0.14, 0.22, 0.34), 14)
-	if _cust_hand_btn != null:
-		_cust_hand_btn.text = "SHOT HANDEDNESS:  %s" % ("LEFT SHOT" if GameConfig.left_handed else "RIGHT SHOT")
-		UIStyle.style_button(_cust_hand_btn, Color(0.54, 0.46, 0.92), Color.WHITE, 14)
 	if _main_modes_box != null:
 		var cbtn := _main_modes_box.get_node_or_null("CustomizeButton") as Button
 		if cbtn != null:

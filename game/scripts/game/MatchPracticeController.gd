@@ -28,11 +28,13 @@ func sync_practice_scene_nodes() -> void:
 	mc.active_team_size = clampi(int(GameConfig.match_settings.get("team_size", 3)), 1, GameConfig.MAX_TEAM_SKATERS)
 	var human_ref_peers: Array[int] = []
 	var human_ref_names: Dictionary = {}
+	var human_ref_apps: Dictionary = {}
 	for p_entry in NetworkManager.room_players:
 		if int(p_entry.get("team", -1)) == GameConfig.TEAM_REFEREE:
 			var rpid := int(p_entry.get("peerId", -1))
 			human_ref_peers.append(rpid)
 			human_ref_names[rpid] = str(p_entry.get("name", "Referee"))
+			human_ref_apps[rpid] = p_entry.get("appearance", {})
 	mc.is_two_ref_mode = mc.ref_enabled and (not mc.is_free_skate) and (mc.active_team_size >= 5) and bool(GameConfig.match_settings.get("two_refs", true))
 
 	for old_r in mc.referees:
@@ -62,6 +64,13 @@ func sync_practice_scene_nodes() -> void:
 			if is_local_slot:
 				mc.local_ref_idx = r_i
 			r_node.call("configure_ref_role", r_i, mc.is_two_ref_mode, other_r, peer_for_slot, name_for_slot)
+			if r_node.has_method("apply_ref_appearance"):
+				if is_local_slot:
+					r_node.call("apply_ref_appearance", GameConfig.appearance_to_style_opts(GameConfig.get_local_appearance_dict()))
+				elif peer_for_slot > 0 and typeof(human_ref_apps.get(peer_for_slot, null)) == TYPE_DICTIONARY and not (human_ref_apps[peer_for_slot] as Dictionary).is_empty():
+					r_node.call("apply_ref_appearance", GameConfig.appearance_to_style_opts(human_ref_apps[peer_for_slot]))
+				else:
+					r_node.call("apply_ref_appearance", {})
 			if is_local_slot:
 				r_node.call("enable_player_control", true)
 			else:
@@ -333,10 +342,6 @@ func toggle_practice_shooter_bot() -> void:
 	mc.practice_shooter_bot = not mc.practice_shooter_bot
 	rebuild_free_skate_session()
 	SoundSynth.play_sfx("faceoff" if mc.practice_shooter_bot else "ui_pop", -3.0)
-	if mc.practice_shooter_bot:
-		mc._show_callout("SHOOTER BOT ON — MAKE THE SAVE!", Color(1.0, 0.74, 0.24))
-	else:
-		mc._show_callout("SHOOTER BOT OFF", Color(0.65, 0.85, 1.0))
 
 
 func rebuild_free_skate_session() -> void:
@@ -366,7 +371,7 @@ func start_practice_feeder_rep() -> void:
 
 
 func on_practice_feeder_pass() -> void:
-	mc._show_callout("CROSS-ICE FEED — HOLD LMB FOR ONE-TIMER!", Color(1.0, 0.84, 0.24))
+	pass
 
 
 func start_practice_breakaway_rep() -> void:
@@ -410,7 +415,8 @@ func mount_practice_targets() -> void:
 	mc.practice_targets.setup(mc.puck)
 	mc.practice_targets.target_hit.connect(func(hit_count: int, total: int, target_label: String) -> void:
 		mc.blue_score += 1
-		mc._show_callout("TARGET %d / %d  (%s)!" % [hit_count, total, target_label], Color(1.0, 0.86, 0.24))
+		if mc.hud != null:
+			mc.hud.add_kill_feed_entry("TARGET", GameConfig.TEAM_BLUE, target_label, GameConfig.TEAM_SPECTATOR, "HIT %d/%d" % [hit_count, total])
 	)
 	mc.practice_targets.all_targets_cleared.connect(func() -> void:
 		SoundSynth.play_sfx("goal_horn", -1.0, 1.12)
@@ -418,7 +424,4 @@ func mount_practice_targets() -> void:
 		mc.arena.trigger_goal_celebration(GameConfig.TEAM_BLUE, Vector3(0.0, 0.0, GameConfig.GOAL_LINE_Z))
 		if mc.hud != null:
 			mc.hud.add_kill_feed_entry("TARGETS", GameConfig.TEAM_BLUE, "RESETTING RACK...", GameConfig.TEAM_SPECTATOR, "ALL 5 HIT!")
-	)
-	mc.practice_targets.targets_reset.connect(func() -> void:
-		mc._show_callout("TARGETS RESET — FIRE AWAY!", Color(0.45, 0.95, 1.0))
 	)

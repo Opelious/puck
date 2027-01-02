@@ -198,8 +198,9 @@ func step_spectator_camera(delta: float) -> void:
 					mc._spec_free_pitch = clampf(mc._spec_free_pitch + ry * delta * 1.9 * ys, -1.42, 1.42)
 
 			var basis := Basis.from_euler(Vector3(mc._spec_free_pitch, mc._spec_free_yaw, 0.0), EULER_ORDER_YXZ)
-			var move_x := Input.get_action_strength("move_right") - Input.get_action_strength("move_left")
-			var move_z := Input.get_action_strength("move_forward") - Input.get_action_strength("move_back")
+			var move_in := GameConfig.get_movement_input()
+			var move_x := move_in.x
+			var move_z := -move_in.y
 			var move_y := 0.0
 			if Input.is_action_pressed("aim_high") or Input.is_key_pressed(KEY_E) or (spec_dev >= 0 and Input.is_joy_button_pressed(spec_dev, JOY_BUTTON_RIGHT_SHOULDER)):
 				move_y += 1.0

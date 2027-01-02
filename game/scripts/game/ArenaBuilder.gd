@@ -10,6 +10,10 @@ const BLUE_BENCH_Z_MIN := -11.5
 const BLUE_BENCH_Z_MAX := -1.0
 const CORAL_BENCH_Z_MIN := 1.0
 const CORAL_BENCH_Z_MAX := 11.5
+const BLUE_DOOR_Z := -4.2
+const CORAL_DOOR_Z := 4.2
+const REF_DOOR_Z := 0.0
+const DOOR_HALF_WIDTH := 0.85
 const ICE_WEAR_W := 320
 const ICE_WEAR_H := 600
 
@@ -24,6 +28,7 @@ var _last_blue_score: int = -1
 var _last_coral_score: int = -1
 var _last_clock_text: String = ""
 var glass_panes: Dictionary = {} # pane_id -> Dictionary
+var _bench_doors: Dictionary = {} # team_id -> {"pivot": Node3D, "col": CollisionShape3D, "open_sign": float, "open": float}
 var _perimeter_segments: Array[Dictionary] = []
 var _goal_flash_timer: float = 0.0
 var _flashing_goal_idx: int = -1
@@ -699,6 +704,7 @@ func _build_arena_shell() -> void:
 
 func _build_rounded_boards() -> void:
 	glass_panes.clear()
+	_bench_doors.clear()
 	_perimeter_segments.clear()
 
 	var boards_root := StaticBody3D.new()
@@ -747,19 +753,55 @@ func _build_rounded_boards() -> void:
 		if edge_len < 0.05:
 			continue
 		if absf(p0.x + hw) < 0.25 and absf(p1.x + hw) < 0.25 and edge_len > 10.0:
-			# Bench sideline (-X): explicitly align pane splits with Blue & Peach player bench openings!
-			var splits: Array[float] = [hl - r, CORAL_BENCH_Z_MAX, CORAL_BENCH_Z_MIN, BLUE_BENCH_Z_MAX, BLUE_BENCH_Z_MIN, -(hl - r)]
+			# Bench sideline (-X): explicitly align pane splits with Blue & Peach benches and their hinged doors!
+			var splits: Array[float] = [
+				hl - r,
+				CORAL_BENCH_Z_MAX,
+				CORAL_DOOR_Z + DOOR_HALF_WIDTH,
+				CORAL_DOOR_Z - DOOR_HALF_WIDTH,
+				CORAL_BENCH_Z_MIN,
+				BLUE_BENCH_Z_MAX,
+				BLUE_DOOR_Z + DOOR_HALF_WIDTH,
+				BLUE_DOOR_Z - DOOR_HALF_WIDTH,
+				BLUE_BENCH_Z_MIN,
+				-(hl - r),
+			]
 			var dir_sign := 1.0 if p1.y > p0.y else -1.0
 			if dir_sign > 0.0:
 				splits.reverse()
 			for s_idx in range(splits.size() - 1):
 				var za := splits[s_idx]
 				var zb := splits[s_idx + 1]
-				var sub_n := maxi(1, int(round(absf(zb - za) / 3.5)))
+				var span := absf(zb - za)
+				var mid_z := (za + zb) * 0.5
+				var is_door_span := (absf(mid_z - BLUE_DOOR_Z) < 0.25 or absf(mid_z - CORAL_DOOR_Z) < 0.25) and span < 2.2
+				var sub_n := 1 if is_door_span else maxi(1, int(round(span / 3.5)))
 				for k in range(sub_n):
 					var t0 := float(k) / float(sub_n)
 					var t1 := float(k + 1) / float(sub_n)
 					seg_pairs.append([Vector2(-hw, lerpf(za, zb, t0)), Vector2(-hw, lerpf(za, zb, t1))])
+		elif absf(p0.x - hw) < 0.25 and absf(p1.x - hw) < 0.25 and edge_len > 10.0:
+			# Officials / Penalty Box sideline (+X): align splits with the center Officials' Gate!
+			var splits_r: Array[float] = [
+				-(hl - r),
+				REF_DOOR_Z - DOOR_HALF_WIDTH,
+				REF_DOOR_Z + DOOR_HALF_WIDTH,
+				hl - r,
+			]
+			var dir_sign_r := 1.0 if p1.y > p0.y else -1.0
+			if dir_sign_r < 0.0:
+				splits_r.reverse()
+			for s_idx in range(splits_r.size() - 1):
+				var za := splits_r[s_idx]
+				var zb := splits_r[s_idx + 1]
+				var span := absf(zb - za)
+				var mid_z := (za + zb) * 0.5
+				var is_ref_gate := absf(mid_z - REF_DOOR_Z) < 0.25 and span < 2.2
+				var sub_n := 1 if is_ref_gate else maxi(1, int(round(span / 3.5)))
+				for k in range(sub_n):
+					var t0 := float(k) / float(sub_n)
+					var t1 := float(k + 1) / float(sub_n)
+					seg_pairs.append([Vector2(hw, lerpf(za, zb, t0)), Vector2(hw, lerpf(za, zb, t1))])
 		elif edge_len > 4.2:
 			var sub_n := maxi(2, int(round(edge_len / 3.6)))
 			for k in range(sub_n):
@@ -800,6 +842,16 @@ func _build_rounded_boards() -> void:
 		var yaw := atan2(tangent.x, tangent.y)
 		var seg_pos := Vector3(mid.x + normal.x * (wall_thick * 0.5), 0.0, mid.y + normal.y * (wall_thick * 0.5))
 
+		# Detect hinged entrance door segments (Blue Bench, Peach Bench, and Officials' Gate)
+		var door_team := -1
+		if absf(mid.x + hw) < 0.35 and seg_len < 2.2:
+			if absf(mid.y - BLUE_DOOR_Z) < 0.35:
+				door_team = GameConfig.TEAM_BLUE
+			elif absf(mid.y - CORAL_DOOR_Z) < 0.35:
+				door_team = GameConfig.TEAM_CORAL
+		elif absf(mid.x - hw) < 0.35 and seg_len < 2.2 and absf(mid.y - REF_DOOR_Z) < 0.35:
+			door_team = GameConfig.TEAM_REFEREE
+
 		# Lower dasher board collider (height = BOARD_HEIGHT so pucks/players can pass over when glass is missing!)
 		var col_thick := 1.15
 		var col_pos := Vector3(mid.x + normal.x * (col_thick * 0.5), board_h * 0.5, mid.y + normal.y * (col_thick * 0.5))
@@ -811,40 +863,95 @@ func _build_rounded_boards() -> void:
 		col.rotation = Vector3(0.0, yaw, 0.0)
 		boards_root.add_child(col)
 
-		# White dasher body
-		var dasher := MeshInstance3D.new()
-		var dmesh := BoxMesh.new()
-		dmesh.size = Vector3(wall_thick, board_h, seg_len + 0.05)
-		dasher.mesh = dmesh
-		dasher.material_override = mat_white
-		dasher.position = seg_pos + Vector3(0.0, board_h * 0.5, 0.0)
-		dasher.rotation = Vector3(0.0, yaw, 0.0)
-		boards_root.add_child(dasher)
+		if door_team >= 0:
+			# Hinged animated dasher door leaf that swings open during the pre-match intro!
+			var hinge_z := mid.y - seg_len * 0.5
+			var pivot := Node3D.new()
+			pivot.name = "BenchDoorPivot_%d" % door_team
+			pivot.position = Vector3(seg_pos.x, 0.0, hinge_z)
+			boards_root.add_child(pivot)
 
-		# Yellow bubbly kickplate
-		var kick := MeshInstance3D.new()
-		var kmesh := BoxMesh.new()
-		kmesh.size = Vector3(wall_thick + 0.04, 0.22, seg_len + 0.05)
-		kick.mesh = kmesh
-		kick.material_override = mat_yellow
-		kick.position = seg_pos + Vector3(0.0, 0.11, 0.0)
-		kick.rotation = Vector3(0.0, yaw, 0.0)
-		boards_root.add_child(kick)
+			var leaf_offset := Vector3(0.0, 0.0, seg_len * 0.5)
+			var d_dasher := MeshInstance3D.new()
+			var dmesh := BoxMesh.new()
+			dmesh.size = Vector3(wall_thick, board_h, seg_len - 0.04)
+			d_dasher.mesh = dmesh
+			d_dasher.material_override = mat_white
+			d_dasher.position = leaf_offset + Vector3(0.0, board_h * 0.5, 0.0)
+			pivot.add_child(d_dasher)
 
-		# Sky-blue glossy top rail
-		var rail := MeshInstance3D.new()
-		var rmesh := BoxMesh.new()
-		rmesh.size = Vector3(wall_thick + 0.10, 0.14, seg_len + 0.06)
-		rail.mesh = rmesh
-		rail.material_override = mat_rail
-		rail.position = seg_pos + Vector3(0.0, board_h + 0.05, 0.0)
-		rail.rotation = Vector3(0.0, yaw, 0.0)
-		boards_root.add_child(rail)
+			var d_kick := MeshInstance3D.new()
+			var kmesh := BoxMesh.new()
+			kmesh.size = Vector3(wall_thick + 0.04, 0.22, seg_len - 0.04)
+			d_kick.mesh = kmesh
+			d_kick.material_override = mat_yellow
+			d_kick.position = leaf_offset + Vector3(0.0, 0.11, 0.0)
+			pivot.add_child(d_kick)
 
-		# Check if this segment is an open Player Bench front (no glass above dasher boards!)
+			var d_rail := MeshInstance3D.new()
+			var rmesh := BoxMesh.new()
+			rmesh.size = Vector3(wall_thick + 0.10, 0.14, seg_len - 0.02)
+			d_rail.mesh = rmesh
+			var door_rail_col := Color(0.95, 0.78, 0.22) if door_team == GameConfig.TEAM_REFEREE else GameConfig.get_team_color(door_team)
+			d_rail.material_override = GameConfig.make_bubbly_material(door_rail_col, 0.35, 0.25)
+			d_rail.position = leaf_offset + Vector3(0.0, board_h + 0.05, 0.0)
+			pivot.add_child(d_rail)
+
+			# Small silver door latch handle near the swinging edge
+			var latch := MeshInstance3D.new()
+			var lmesh := BoxMesh.new()
+			lmesh.size = Vector3(wall_thick + 0.16, 0.12, 0.18)
+			latch.mesh = lmesh
+			latch.material_override = mat_stanchion
+			latch.position = Vector3(0.0, board_h * 0.84, seg_len - 0.22)
+			pivot.add_child(latch)
+
+			# Swing outward into the bench / officials' tunnel so the ice opening stays clear!
+			var open_sign := -1.0 if door_team == GameConfig.TEAM_REFEREE else 1.0
+			_bench_doors[door_team] = {
+				"pivot": pivot,
+				"col": col,
+				"open_sign": open_sign,
+				"open": 0.0,
+			}
+		else:
+			# White dasher body
+			var dasher := MeshInstance3D.new()
+			var dmesh := BoxMesh.new()
+			dmesh.size = Vector3(wall_thick, board_h, seg_len + 0.05)
+			dasher.mesh = dmesh
+			dasher.material_override = mat_white
+			dasher.position = seg_pos + Vector3(0.0, board_h * 0.5, 0.0)
+			dasher.rotation = Vector3(0.0, yaw, 0.0)
+			boards_root.add_child(dasher)
+
+			# Yellow bubbly kickplate
+			var kick := MeshInstance3D.new()
+			var kmesh := BoxMesh.new()
+			kmesh.size = Vector3(wall_thick + 0.04, 0.22, seg_len + 0.05)
+			kick.mesh = kmesh
+			kick.material_override = mat_yellow
+			kick.position = seg_pos + Vector3(0.0, 0.11, 0.0)
+			kick.rotation = Vector3(0.0, yaw, 0.0)
+			boards_root.add_child(kick)
+
+			# Sky-blue glossy top rail
+			var rail := MeshInstance3D.new()
+			var rmesh := BoxMesh.new()
+			rmesh.size = Vector3(wall_thick + 0.10, 0.14, seg_len + 0.06)
+			rail.mesh = rmesh
+			rail.material_override = mat_rail
+			rail.position = seg_pos + Vector3(0.0, board_h + 0.05, 0.0)
+			rail.rotation = Vector3(0.0, yaw, 0.0)
+			boards_root.add_child(rail)
+
+		# Check if this segment is an open Player Bench front or Officials' Gate (no glass above dasher boards!)
 		var is_bench_open := (
-			absf(mid.x + hw) < 0.35
-			and ((mid.y > BLUE_BENCH_Z_MIN and mid.y < BLUE_BENCH_Z_MAX) or (mid.y > CORAL_BENCH_Z_MIN and mid.y < CORAL_BENCH_Z_MAX))
+			(
+				absf(mid.x + hw) < 0.35
+				and ((mid.y > BLUE_BENCH_Z_MIN and mid.y < BLUE_BENCH_Z_MAX) or (mid.y > CORAL_BENCH_Z_MIN and mid.y < CORAL_BENCH_Z_MAX))
+			)
+			or (door_team == GameConfig.TEAM_REFEREE)
 		)
 
 		var seg_info := {
@@ -965,29 +1072,99 @@ func _build_player_benches() -> void:
 		seat.position = Vector3(-hw - 2.15, 0.42, z_mid)
 		benches_root.add_child(seat)
 
-		# Back wall + protective glass behind bench (keeps spectators separate)
-		var back_wall := MeshInstance3D.new()
-		var bwbox := BoxMesh.new()
-		bwbox.size = Vector3(0.24, 1.35, z_len + 0.2)
-		back_wall.mesh = bwbox
-		back_wall.material_override = wall_mat
-		back_wall.position = Vector3(-hw - 0.35 - bench_depth, 0.68, z_mid)
-		benches_root.add_child(back_wall)
+		# Back wall + protective glass behind bench, split around a central Player Tunnel doorway!
+		var tunnel_half_w := 1.15
+		var back_x := -hw - 0.35 - bench_depth
+		var wall_spans := [
+			[z0, z_mid - tunnel_half_w],
+			[z_mid + tunnel_half_w, z1],
+		]
+		for wspan in wall_spans:
+			var wz0: float = float(wspan[0])
+			var wz1: float = float(wspan[1])
+			var wlen := wz1 - wz0
+			var wmid := (wz0 + wz1) * 0.5
+			var back_wall := MeshInstance3D.new()
+			var bwbox := BoxMesh.new()
+			bwbox.size = Vector3(0.24, 1.35, wlen)
+			back_wall.mesh = bwbox
+			back_wall.material_override = wall_mat
+			back_wall.position = Vector3(back_x, 0.68, wmid)
+			benches_root.add_child(back_wall)
 
-		var back_glass := MeshInstance3D.new()
-		var bgbox := BoxMesh.new()
-		bgbox.size = Vector3(0.06, 1.85, z_len)
-		back_glass.mesh = bgbox
-		back_glass.material_override = glass_mat
-		back_glass.position = Vector3(-hw - 0.35 - bench_depth, 2.28, z_mid)
-		benches_root.add_child(back_glass)
+			var back_glass := MeshInstance3D.new()
+			var bgbox := BoxMesh.new()
+			bgbox.size = Vector3(0.06, 1.85, wlen)
+			back_glass.mesh = bgbox
+			back_glass.material_override = glass_mat
+			back_glass.position = Vector3(back_x, 2.28, wmid)
+			benches_root.add_child(back_glass)
 
-		var bw_col := CollisionShape3D.new()
-		var bw_cbox := BoxShape3D.new()
-		bw_cbox.size = Vector3(0.32, 3.25, z_len)
-		bw_col.shape = bw_cbox
-		bw_col.position = Vector3(-hw - 0.35 - bench_depth, 1.62, z_mid)
-		bench_col_body.add_child(bw_col)
+			var bw_col := CollisionShape3D.new()
+			var bw_cbox := BoxShape3D.new()
+			bw_cbox.size = Vector3(0.32, 3.25, wlen)
+			bw_col.shape = bw_cbox
+			bw_col.position = Vector3(back_x, 1.62, wmid)
+			bench_col_body.add_child(bw_col)
+
+		# Team Entrance Tunnel extending behind the bench!
+		var tunnel_depth := 4.4
+		var tunnel_h := 2.65
+		var tunnel_mat := GameConfig.make_bubbly_material(Color(0.10, 0.14, 0.22), 0.12, 0.65)
+		var trim_mat := GameConfig.make_bubbly_material(team_col, 0.42, 0.26, 0.22)
+		var tunnel_cx := back_x - tunnel_depth * 0.5
+
+		var t_floor := MeshInstance3D.new()
+		var tf_box := BoxMesh.new()
+		tf_box.size = Vector3(tunnel_depth, 0.18, tunnel_half_w * 2.0 + 0.3)
+		t_floor.mesh = tf_box
+		t_floor.material_override = floor_mat
+		t_floor.position = Vector3(tunnel_cx, 0.09, z_mid)
+		benches_root.add_child(t_floor)
+
+		var t_ceil := MeshInstance3D.new()
+		var tc_box := BoxMesh.new()
+		tc_box.size = Vector3(tunnel_depth, 0.24, tunnel_half_w * 2.0 + 0.5)
+		t_ceil.mesh = tc_box
+		t_ceil.material_override = tunnel_mat
+		t_ceil.position = Vector3(tunnel_cx, tunnel_h + 0.12, z_mid)
+		benches_root.add_child(t_ceil)
+
+		for sz in [-1.0, 1.0]:
+			var t_side := MeshInstance3D.new()
+			var ts_box := BoxMesh.new()
+			ts_box.size = Vector3(tunnel_depth, tunnel_h, 0.22)
+			t_side.mesh = ts_box
+			t_side.material_override = tunnel_mat
+			t_side.position = Vector3(tunnel_cx, tunnel_h * 0.5, z_mid + sz * (tunnel_half_w + 0.11))
+			benches_root.add_child(t_side)
+
+		# Dark tunnel back backdrop + glowing team-colored archway lintel
+		var t_back := MeshInstance3D.new()
+		var tb_box := BoxMesh.new()
+		tb_box.size = Vector3(0.22, tunnel_h, tunnel_half_w * 2.0 + 0.4)
+		t_back.mesh = tb_box
+		t_back.material_override = tunnel_mat
+		t_back.position = Vector3(back_x - tunnel_depth, tunnel_h * 0.5, z_mid)
+		benches_root.add_child(t_back)
+
+		var t_arch := MeshInstance3D.new()
+		var ta_box := BoxMesh.new()
+		ta_box.size = Vector3(0.32, 0.34, tunnel_half_w * 2.0 + 0.5)
+		t_arch.mesh = ta_box
+		t_arch.material_override = trim_mat
+		t_arch.position = Vector3(back_x - 0.04, tunnel_h + 0.16, z_mid)
+		benches_root.add_child(t_arch)
+
+		var t_sign := Label3D.new()
+		t_sign.text = "BLUE BERRIES" if team == GameConfig.TEAM_BLUE else "PEACH POPS"
+		t_sign.font_size = 38
+		t_sign.modulate = Color.WHITE
+		t_sign.outline_size = 8
+		t_sign.outline_modulate = team_col.darkened(0.45)
+		t_sign.position = Vector3(back_x + 0.18, tunnel_h + 0.16, z_mid)
+		t_sign.rotation_degrees = Vector3(0.0, 90.0, 0.0)
+		benches_root.add_child(t_sign)
 
 		# End partition walls
 		for z_end in [z0, z1]:
@@ -1091,6 +1268,87 @@ func _build_player_benches() -> void:
 	pbox_sign.position = Vector3(hw + 2.55, 3.35, 0.0)
 	pbox_sign.rotation_degrees = Vector3(0.0, -90.0, 0.0)
 	pbox_root.add_child(pbox_sign)
+
+	# Officials' Tunnel cleanly tucked between the two Penalty Boxes (+X side, z = -1.0..+1.0)!
+	var ref_t_depth := 4.4
+	var ref_t_h := 2.55
+	var ref_t_hw := 0.92
+	var ref_t_x0 := hw + 0.35
+	var ref_t_cx := ref_t_x0 + ref_t_depth * 0.5
+	var ref_tunnel_mat := GameConfig.make_bubbly_material(Color(0.11, 0.14, 0.20), 0.14, 0.60)
+	var ref_trim_mat := GameConfig.make_bubbly_material(Color(0.96, 0.80, 0.22), 0.42, 0.25, 0.20)
+
+	var rt_floor := MeshInstance3D.new()
+	var rtf_box := BoxMesh.new()
+	rtf_box.size = Vector3(ref_t_depth, 0.18, ref_t_hw * 2.0)
+	rt_floor.mesh = rtf_box
+	rt_floor.material_override = floor_mat
+	rt_floor.position = Vector3(ref_t_cx, 0.09, REF_DOOR_Z)
+	pbox_root.add_child(rt_floor)
+
+	var rt_ceil := MeshInstance3D.new()
+	var rtc_box := BoxMesh.new()
+	rtc_box.size = Vector3(ref_t_depth, 0.22, ref_t_hw * 2.0 + 0.3)
+	rt_ceil.mesh = rtc_box
+	rt_ceil.material_override = ref_tunnel_mat
+	rt_ceil.position = Vector3(ref_t_cx, ref_t_h + 0.11, REF_DOOR_Z)
+	pbox_root.add_child(rt_ceil)
+
+	var rt_back := MeshInstance3D.new()
+	var rtb_box := BoxMesh.new()
+	rtb_box.size = Vector3(0.22, ref_t_h, ref_t_hw * 2.0 + 0.3)
+	rt_back.mesh = rtb_box
+	rt_back.material_override = ref_tunnel_mat
+	rt_back.position = Vector3(ref_t_x0 + ref_t_depth, ref_t_h * 0.5, REF_DOOR_Z)
+	pbox_root.add_child(rt_back)
+
+	var rt_arch := MeshInstance3D.new()
+	var rta_box := BoxMesh.new()
+	rta_box.size = Vector3(0.28, 0.30, ref_t_hw * 2.0 + 0.3)
+	rt_arch.mesh = rta_box
+	rt_arch.material_override = ref_trim_mat
+	rt_arch.position = Vector3(ref_t_x0 + 0.14, ref_t_h + 0.14, REF_DOOR_Z)
+	pbox_root.add_child(rt_arch)
+
+
+func set_door_open(team_id: int, open_amount: float) -> void:
+	if not _bench_doors.has(team_id):
+		return
+	var d: Dictionary = _bench_doors[team_id]
+	var a := clampf(open_amount, 0.0, 1.0)
+	d["open"] = a
+	var pivot: Node3D = d.get("pivot", null) as Node3D
+	if pivot != null and is_instance_valid(pivot):
+		pivot.rotation.y = float(d.get("open_sign", 1.0)) * deg_to_rad(94.0) * a
+	var col: CollisionShape3D = d.get("col", null) as CollisionShape3D
+	if col != null and is_instance_valid(col):
+		col.disabled = a > 0.20
+
+
+func get_intro_waypoints(team_id: int) -> Dictionary:
+	var hw := GameConfig.RINK_HALF_WIDTH
+	if team_id == GameConfig.TEAM_REFEREE:
+		return {
+			"tunnel": Vector3(hw + 3.6, 0.1, REF_DOOR_Z),
+			"bench": Vector3(hw + 1.5, 0.1, REF_DOOR_Z),
+			"door": Vector3(hw + 0.15, 0.1, REF_DOOR_Z),
+			"ice": Vector3(hw - 1.7, 0.1, REF_DOOR_Z),
+		}
+	if team_id == GameConfig.TEAM_CORAL:
+		var z_mid := (CORAL_BENCH_Z_MIN + CORAL_BENCH_Z_MAX) * 0.5
+		return {
+			"tunnel": Vector3(-hw - 5.2, 0.1, z_mid),
+			"bench": Vector3(-hw - 1.55, 0.1, lerpf(z_mid, CORAL_DOOR_Z, 0.6)),
+			"door": Vector3(-hw - 0.20, 0.1, CORAL_DOOR_Z),
+			"ice": Vector3(-hw + 1.75, 0.1, CORAL_DOOR_Z),
+		}
+	var b_mid := (BLUE_BENCH_Z_MIN + BLUE_BENCH_Z_MAX) * 0.5
+	return {
+		"tunnel": Vector3(-hw - 5.2, 0.1, b_mid),
+		"bench": Vector3(-hw - 1.55, 0.1, lerpf(b_mid, BLUE_DOOR_Z, 0.6)),
+		"door": Vector3(-hw - 0.20, 0.1, BLUE_DOOR_Z),
+		"ice": Vector3(-hw + 1.75, 0.1, BLUE_DOOR_Z),
+	}
 
 
 func is_point_in_bench(pos: Vector3) -> bool:

@@ -6,9 +6,13 @@ var head_group: Node3D
 var torso_mesh: MeshInstance3D
 var name_label: Label3D
 var penalty_label: Label3D
+var voice_label: Label3D
+var _is_speaking: bool = false
+var _speaking_level: float = 0.0
 var sweat_particles: GPUParticles3D = null
 var _pupils: Array[MeshInstance3D] = []
 var _angry_brows: Array[MeshInstance3D] = []
+var _goalie_pads: Array[MeshInstance3D] = []
 var _squash_scale: Vector3 = Vector3.ONE
 var _squash_vel: Vector3 = Vector3.ZERO
 var _is_first_person: bool = false
@@ -22,14 +26,19 @@ var _celly_sparks: GPUParticles3D = null
 
 func setup(display_name: String, team: int, color_index: int = 0, is_goalie: bool = false, style_opts: Dictionary = {}) -> void:
 	_is_goalie = is_goalie
-	_base_angry_brows = bool(style_opts.get("angry_brows", false))
+	var eye_style := clampi(int(style_opts.get("eye_style", 0)), 0, GameConfig.EYE_STYLES.size() - 1)
+	_base_angry_brows = bool(style_opts.get("angry_brows", false)) or (eye_style == 1)
 	var jersey_num := int(style_opts.get("jersey_num", 0))
 	var accessory := int(style_opts.get("accessory", 1))
 	var width_scale := clampf(float(style_opts.get("body_width", 1.0)), 0.88, 1.18)
+	var skate_idx := clampi(int(style_opts.get("skate_accent_index", 0)), 0, GameConfig.SKATE_ACCENT_COLORS.size() - 1)
+	var pad_style := clampi(int(style_opts.get("goalie_pad_style", 0)), 0, GameConfig.GOALIE_PAD_STYLES.size() - 1)
+	var mask_style := clampi(int(style_opts.get("goalie_mask_style", 0)), 0, GameConfig.GOALIE_MASK_STYLES.size() - 1)
 	for c in get_children():
 		c.queue_free()
 	_pupils.clear()
 	_angry_brows.clear()
+	_goalie_pads.clear()
 
 	body_pivot = Node3D.new()
 	body_pivot.name = "BodyPivot"
@@ -37,16 +46,17 @@ func setup(display_name: String, team: int, color_index: int = 0, is_goalie: boo
 
 	var team_col := GameConfig.get_team_color(team)
 	var accent_col := GameConfig.get_team_accent(team)
-	var helmet_col: Color = GameConfig.AVATAR_ACCESSORY_PALETTE[color_index % GameConfig.AVATAR_ACCESSORY_PALETTE.size()]
-	if is_goalie:
-		helmet_col = Color(1.0, 0.96, 0.98)
+	var helmet_col: Color = GameConfig.resolve_goalie_mask_color(mask_style, color_index, team) if is_goalie else GameConfig.resolve_helmet_color(color_index, team)
+	var skate_col: Color = GameConfig.SKATE_ACCENT_COLORS[skate_idx]["color"]
+	var pad_col: Color = GameConfig.resolve_goalie_pad_color(pad_style, team)
 
 	var body_mat := GameConfig.make_bubbly_material(team_col, 0.55, 0.22)
 	var stripe_mat := GameConfig.make_bubbly_material(accent_col, 0.5, 0.2)
 	var helmet_mat := GameConfig.make_bubbly_material(helmet_col, 0.65, 0.16)
 	var white_mat := GameConfig.make_bubbly_material(Color(1.0, 1.0, 1.0), 0.35, 0.18)
 	var dark_mat := GameConfig.make_bubbly_material(Color(0.1, 0.14, 0.22), 0.4, 0.12)
-	var skate_mat := GameConfig.make_bubbly_material(Color(0.84, 0.92, 1.0), 0.7, 0.12)
+	var skate_mat := GameConfig.make_bubbly_material(skate_col, 0.72, 0.12)
+	var pad_mat := GameConfig.make_bubbly_material(pad_col, 0.42, 0.20)
 
 	# Adorable rounded bean torso (subtle silhouette width flair per bot archetype!)
 	torso_mesh = MeshInstance3D.new()
@@ -84,16 +94,25 @@ func setup(display_name: String, team: int, color_index: int = 0, is_goalie: boo
 				num_lbl.rotation_degrees = Vector3(0.0, 180.0, 0.0)
 			body_pivot.add_child(num_lbl)
 
-	# Chunky goalie leg pads for goalie bots!
+	# Chunky goalie leg pads with accent knee-roll stripes!
 	if is_goalie:
 		for sx in [-1.0, 1.0]:
 			var pad := MeshInstance3D.new()
 			var pbox := BoxMesh.new()
 			pbox.size = Vector3(0.32, 0.68, 0.26)
 			pad.mesh = pbox
-			pad.material_override = white_mat
+			pad.material_override = pad_mat
 			pad.position = Vector3(sx * 0.34, 0.36, -0.28)
 			body_pivot.add_child(pad)
+			_goalie_pads.append(pad)
+
+			var pad_stripe := MeshInstance3D.new()
+			var psbox := BoxMesh.new()
+			psbox.size = Vector3(0.335, 0.12, 0.275)
+			pad_stripe.mesh = psbox
+			pad_stripe.material_override = stripe_mat
+			pad_stripe.position = Vector3(0.0, 0.08, 0.0)
+			pad.add_child(pad_stripe)
 
 	# Little skate boots & blades
 	for sx in [-1.0, 1.0]:
@@ -131,7 +150,7 @@ func setup(display_name: String, team: int, color_index: int = 0, is_goalie: boo
 	helmet.position = Vector3(0.0, 0.15, 0.02)
 	head_group.add_child(helmet)
 
-	# Headgear Accessory (0=Classic, 1=Clear Visor, 2=Gold Sniper Visor, 3=Cozy Beanie, 4=Dark-Red Enforcer Visor, 5=Defensive Cage)
+	# Headgear Accessory (0=Classic, 1=Clear Visor, 2=Gold Visor, 3=Beanie, 4=Crimson Visor, 5=Pro Cage, 6=Retro Headband, 7=Champion Crown)
 	if accessory == 3 and not is_goalie:
 		# Cozy knit beanie puffball on top of helmet dome!
 		var beanie_rim := MeshInstance3D.new()
@@ -152,6 +171,50 @@ func setup(display_name: String, team: int, color_index: int = 0, is_goalie: boo
 		pom.material_override = white_mat
 		pom.position = Vector3(0.0, 0.56, 0.04)
 		head_group.add_child(pom)
+	elif accessory == 6 and not is_goalie:
+		# Retro athletic sweatband wrap around helmet brow + playful side knot!
+		var band := MeshInstance3D.new()
+		band.name = "RetroHeadband"
+		var btorus := TorusMesh.new()
+		btorus.inner_radius = 0.35
+		btorus.outer_radius = 0.45
+		band.mesh = btorus
+		band.material_override = stripe_mat
+		band.position = Vector3(0.0, 0.19, 0.01)
+		band.scale = Vector3(1.0, 1.4, 1.0)
+		head_group.add_child(band)
+
+		var knot := MeshInstance3D.new()
+		var km := SphereMesh.new()
+		km.radius = 0.085
+		km.height = 0.17
+		knot.mesh = km
+		knot.material_override = white_mat
+		knot.position = Vector3(0.38, 0.19, 0.20)
+		head_group.add_child(knot)
+	elif accessory == 7 and not is_goalie:
+		# Playful bubbly golden Champion Crown atop helmet!
+		var crown_mat := GameConfig.make_bubbly_material(Color(1.0, 0.84, 0.18), 0.72, 0.14, 0.12)
+		var crown_base := MeshInstance3D.new()
+		crown_base.name = "ChampionCrown"
+		var ctor := TorusMesh.new()
+		ctor.inner_radius = 0.16
+		ctor.outer_radius = 0.24
+		crown_base.mesh = ctor
+		crown_base.material_override = crown_mat
+		crown_base.position = Vector3(0.0, 0.48, 0.02)
+		head_group.add_child(crown_base)
+		for ci in range(4):
+			var ca := float(ci) * (TAU / 4.0)
+			var prong := MeshInstance3D.new()
+			var pmesh_c := CylinderMesh.new()
+			pmesh_c.top_radius = 0.025
+			pmesh_c.bottom_radius = 0.065
+			pmesh_c.height = 0.18
+			prong.mesh = pmesh_c
+			prong.material_override = crown_mat
+			prong.position = Vector3(sin(ca) * 0.19, 0.56, 0.02 + cos(ca) * 0.19)
+			head_group.add_child(prong)
 	elif accessory == 5 or is_goalie:
 		# Protective dark metallic goalie / defensive cage bars
 		var cage := MeshInstance3D.new()
@@ -188,28 +251,41 @@ func setup(display_name: String, team: int, color_index: int = 0, is_goalie: boo
 		visor.position = Vector3(0.0, 0.03, -0.34)
 		head_group.add_child(visor)
 
-	# Expressive cartoon pill eyes
+	# Expressive cartoon pill eyes (with Happy, Cool Shades & Starry styles!)
 	for sx in [-1.0, 1.0]:
 		var eye := MeshInstance3D.new()
 		var emesh := SphereMesh.new()
 		emesh.radius = 0.105
-		emesh.height = 0.24
+		emesh.height = 0.13 if eye_style == 2 else 0.24
 		eye.mesh = emesh
 		eye.material_override = white_mat
 		eye.position = Vector3(sx * 0.15, 0.02, -0.34)
+		if eye_style == 2:
+			eye.rotation_degrees = Vector3(0.0, 0.0, -sx * 14.0)
 		head_group.add_child(eye)
 
 		var pupil := MeshInstance3D.new()
 		var pmesh := SphereMesh.new()
 		pmesh.radius = 0.055
-		pmesh.height = 0.12
+		pmesh.height = 0.075 if eye_style == 2 else 0.12
 		pupil.mesh = pmesh
 		pupil.material_override = dark_mat
 		pupil.position = Vector3(sx * 0.15, 0.02, -0.43)
 		head_group.add_child(pupil)
 		_pupils.append(pupil)
 
-		# Furrowed angry cartoon eyebrows (shown when penalized / skating angrily to the box!)
+		if eye_style == 4:
+			# Starry bright specular glint on pupils!
+			var star := MeshInstance3D.new()
+			var sm := SphereMesh.new()
+			sm.radius = 0.026
+			sm.height = 0.052
+			star.mesh = sm
+			star.material_override = GameConfig.make_bubbly_material(Color(1.0, 0.96, 0.56), 0.2, 0.1, 0.75)
+			star.position = Vector3(sx * 0.15 + 0.025, 0.055, -0.475)
+			head_group.add_child(star)
+
+		# Furrowed angry cartoon eyebrows (shown when Determined or penalized!)
 		var brow := MeshInstance3D.new()
 		var brmesh := BoxMesh.new()
 		brmesh.size = Vector3(0.20, 0.055, 0.06)
@@ -220,6 +296,29 @@ func setup(display_name: String, team: int, color_index: int = 0, is_goalie: boo
 		brow.visible = _base_angry_brows
 		head_group.add_child(brow)
 		_angry_brows.append(brow)
+
+	if eye_style == 3:
+		# Sleek glossy dark shades across both eyes!
+		var shades_mat := StandardMaterial3D.new()
+		shades_mat.albedo_color = Color(0.06, 0.08, 0.12)
+		shades_mat.metallic = 0.80
+		shades_mat.roughness = 0.08
+		var bridge := MeshInstance3D.new()
+		bridge.name = "CoolShades"
+		var brm := BoxMesh.new()
+		brm.size = Vector3(0.56, 0.045, 0.05)
+		bridge.mesh = brm
+		bridge.material_override = shades_mat
+		bridge.position = Vector3(0.0, 0.05, -0.455)
+		head_group.add_child(bridge)
+		for sx in [-1.0, 1.0]:
+			var lens := MeshInstance3D.new()
+			var lm := BoxMesh.new()
+			lm.size = Vector3(0.22, 0.15, 0.06)
+			lens.mesh = lm
+			lens.material_override = shades_mat
+			lens.position = Vector3(sx * 0.15, 0.02, -0.455)
+			head_group.add_child(lens)
 
 	# Profuse cartoon sweat-drop emitter for exhausted goalies (clearly visible to opposing attackers!)
 	sweat_particles = null
@@ -287,6 +386,19 @@ func setup(display_name: String, team: int, color_index: int = 0, is_goalie: boo
 	penalty_label.visible = false
 	add_child(penalty_label)
 
+	# Overhead proximity voice speaking indicator
+	voice_label = Label3D.new()
+	voice_label.name = "VoiceSpeakingBadge"
+	voice_label.text = "((•))"
+	voice_label.font_size = 40
+	voice_label.modulate = Color(0.32, 0.96, 1.0)
+	voice_label.outline_size = 10
+	voice_label.outline_modulate = Color(0.06, 0.16, 0.24)
+	voice_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	voice_label.position = Vector3(0.0, 2.64, 0.0)
+	voice_label.visible = false
+	add_child(voice_label)
+
 	# Expressive gloved fist used for 3rd-person Teammate Fist Bumps!
 	_celly_fist_mesh = MeshInstance3D.new()
 	_celly_fist_mesh.name = "CellyFistGlove"
@@ -340,6 +452,21 @@ func set_first_person(enabled: bool) -> void:
 		name_label.visible = not enabled
 	if penalty_label != null:
 		penalty_label.visible = (not enabled) and (not _last_penalty_text.is_empty())
+	if voice_label != null:
+		voice_label.visible = (not enabled) and _is_speaking
+
+
+func set_speaking_indicator(speaking: bool, level: float = 0.0) -> void:
+	_is_speaking = speaking
+	_speaking_level = clampf(level, 0.0, 1.0)
+	if voice_label != null:
+		voice_label.visible = speaking and (not _is_first_person)
+		if speaking:
+			var pulse := 1.0 + _speaking_level * 0.28 + sin(Time.get_ticks_msec() * 0.018) * 0.06
+			voice_label.scale = Vector3.ONE * pulse
+			voice_label.position.y = 3.10 if (penalty_label != null and penalty_label.visible) else 2.64
+	if name_label != null:
+		name_label.modulate = Color(0.45, 1.0, 0.92) if speaking else Color(1.0, 1.0, 1.0)
 
 
 func set_penalty_indicator(text: String, angry: bool = false) -> void:
@@ -377,7 +504,8 @@ func update_animation(
 	is_exhausted: bool = false,
 	is_angry: bool = false,
 	celly_type: int = 0,
-	celly_progress: float = 0.0
+	celly_progress: float = 0.0,
+	crouch_blend: float = 0.0
 ) -> void:
 	if sweat_particles != null:
 		sweat_particles.emitting = is_exhausted and not _is_first_person
@@ -398,17 +526,36 @@ func update_animation(
 		var t := Time.get_ticks_msec() * 0.001
 		var ch := clampf(charge_amount, 0.0, 1.0)
 		var stride_wobble := 0.0 if (is_knocked_down or absf(dive_roll) > 0.05) else (sin(t * 11.0) * clampf(horiz_speed / 12.0, 0.0, 1.0) * 0.09)
+		var cb := clampf(crouch_blend, 0.0, 1.0) if (not is_knocked_down and celly_type == 0) else 0.0
 		# Visibly coil body & crouch slightly during shot windup so everyone on the ice can read the shot!
 		var coil_scale := Vector3(1.0 + ch * 0.08, 1.0 - ch * 0.11, 1.0 + ch * 0.06) if not is_knocked_down else Vector3.ONE
+		if cb > 0.001:
+			if _is_goalie:
+				coil_scale *= Vector3(1.0 + cb * 0.22, 1.0 - cb * 0.26, 1.0 + cb * 0.12)
+			else:
+				coil_scale *= Vector3(1.0 + cb * 0.12, 1.0 - cb * 0.22, 1.0 + cb * 0.08)
 		if is_exhausted and not is_knocked_down:
 			# Visible heavy laboured breathing heave when goalie is exhausted!
 			var heave := sin(t * 5.4) * 0.048
 			coil_scale *= Vector3(1.0 + heave, 1.0 - heave * 0.75, 1.0 + heave)
 		body_pivot.scale = _squash_scale * coil_scale
-		var target_z := dive_roll if absf(dive_roll) > 0.05 else (stride_wobble - ch * 0.16 * charge_side)
+		var target_z := dive_roll if absf(dive_roll) > 0.05 else (stride_wobble * (1.0 - cb * 0.65) - ch * 0.16 * charge_side)
 		var target_y_rot := 0.0 if is_knocked_down else (-ch * 0.56 * charge_side)
-		var target_tilt := 1.42 if is_knocked_down else (-ch * 0.22)
-		var target_y := 0.34 if is_knocked_down else (-ch * 0.06)
+		var target_tilt := 1.42 if is_knocked_down else (-ch * 0.22 - cb * (0.14 if _is_goalie else 0.22))
+		var target_y := 0.34 if is_knocked_down else (-ch * 0.06 - cb * (0.30 if _is_goalie else 0.24))
+
+		# Goalie Butterfly Pad Flare: visually drop & flare leg pads outward along the ice to seal the five-hole!
+		if _is_goalie and _goalie_pads.size() == 2:
+			for pi in range(2):
+				var pad := _goalie_pads[pi]
+				if pad == null or not is_instance_valid(pad):
+					continue
+				var sx := -1.0 if pi == 0 else 1.0
+				var stand_p := Vector3(sx * 0.34, 0.36, -0.28)
+				var bfly_p := Vector3(sx * 0.62, 0.22, -0.34)
+				var bfly_rot := Vector3(0.0, sx * 0.22, sx * 1.18)
+				pad.position = pad.position.lerp(stand_p.lerp(bfly_p, cb), clampf(delta * 14.0, 0.0, 1.0))
+				pad.rotation = pad.rotation.lerp(bfly_rot * cb, clampf(delta * 14.0, 0.0, 1.0))
 
 		# Expressive Team & Over-The-Top Scorer Goal Celebrations!
 		if _celly_fist_mesh != null:

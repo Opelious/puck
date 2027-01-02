@@ -51,6 +51,14 @@ const GOALIE_COVER_COST := 0.22
 const GOALIE_MOVE_DRAIN := 0.14
 const GOALIE_REGEN_DELAY := 1.15
 const GOALIE_STAMINA_REGEN := 0.14 # Charges slowly so continued pressure wears the goalie down!
+const CROUCH_ENTRY_COST := 0.08
+const CROUCH_STAMINA_DRAIN := 0.46 # Skater crouch drain/sec (~4s max hold from full bar)
+const CROUCH_SWEEP_EXTRA_DRAIN := 0.18 # Extra drain/sec while actively sweeping stick on ice
+const GOALIE_CROUCH_DRAIN := 0.32 # Goalie butterfly crouch drain/sec
+const CROUCH_MIN_START_STAMINA := 0.25 # Hysteresis threshold to prevent empty-bar crouch stutter
+const CROUCH_SPEED_MULT := 0.54 # Skater speed cap while crouched
+const GOALIE_CROUCH_SPEED_MULT := 0.62 # Goalie crease shuffle speed while crouched
+const STANDUP_MAGNET_GRACE := 0.45 # Window after standing up requiring clean unopposed pickup
 const SHOOT_HOLD_CHARGE_DELAY := 0.16
 
 var player_id: int = 1
@@ -133,8 +141,16 @@ var input_dash: bool = false
 var input_turbo: bool = false
 var input_poke: bool = false
 var input_drop_pass: bool = false
+var input_crouch: bool = false
 var input_goalie_dive: bool = false
 var input_cover_puck: bool = false
+var is_crouching: bool = false
+var crouch_blend: float = 0.0
+var _was_crouching: bool = false
+var _standup_pickup_timer: float = 0.0
+var _crouch_exhausted_lock: bool = false
+var _prev_crouch_stick_x: float = 0.0
+var _net_crouching: bool = false
 var goalie_dive_timer: float = 0.0
 var _goalie_dive_cd: float = 0.0
 var _goalie_dive_roll: float = 0.0
@@ -250,16 +266,13 @@ func configure(p_id: int, p_name: String, p_team: int, p_color_idx: int, local: 
 
 	var opts := style_opts.duplicate()
 	if is_local_human:
-		if not opts.has("jersey_num"):
-			opts["jersey_num"] = GameConfig.jersey_number
-		if not opts.has("accessory"):
-			opts["accessory"] = GameConfig.accessory_style
-		if not opts.has("tape_color"):
-			var tape_entry: Dictionary = GameConfig.STICK_TAPE_COLORS[GameConfig.stick_tape_index % GameConfig.STICK_TAPE_COLORS.size()]
-			opts["tape_color"] = tape_entry["color"]
-		if not opts.has("left_handed"):
-			opts["left_handed"] = GameConfig.left_handed
+		var local_opts := GameConfig.appearance_to_style_opts(GameConfig.get_local_appearance_dict(), GameConfig.helmet_color_index)
+		for k in local_opts.keys():
+			if not opts.has(k):
+				opts[k] = local_opts[k]
 		color_index = GameConfig.helmet_color_index
+	elif opts.has("helmet_color_index"):
+		color_index = int(opts["helmet_color_index"])
 
 	var is_left_shot := bool(opts.get("left_handed", false))
 	input_stick_offset = Vector2(-0.36 if is_left_shot else 0.36, 0.0)
@@ -274,7 +287,7 @@ func configure(p_id: int, p_name: String, p_team: int, p_color_idx: int, local: 
 		_fp_fist_mesh.material_override = GameConfig.make_bubbly_material(GameConfig.get_team_color(team).lightened(0.10), 0.55, 0.22)
 	if stick != null:
 		var tape_col: Color = opts.get("tape_color", Color(-1.0, -1.0, -1.0))
-		stick.setup(team, is_goalie, tape_col, is_left_shot)
+		stick.setup(team, is_goalie, tape_col, is_left_shot, opts)
 		if is_local_human and not stick.shot_fired.is_connected(_on_local_shot_fired):
 			stick.shot_fired.connect(_on_local_shot_fired)
 		if not stick.trip_committed.is_connected(_on_trip_committed):
@@ -377,6 +390,14 @@ func set_spawn(pos: Vector3, yaw: float) -> void:
 	_charge_cancelled_held = false
 	_shoot_pending_poke = false
 	_shoot_hold_timer = 0.0
+	input_crouch = false
+	is_crouching = false
+	crouch_blend = 0.0
+	_was_crouching = false
+	_standup_pickup_timer = 0.0
+	_crouch_exhausted_lock = false
+	_prev_crouch_stick_x = input_stick_offset.x
+	_net_crouching = false
 	_celly_cd = 0.0
 	_net_pos = pos
 	_net_yaw = yaw
@@ -411,18 +432,21 @@ func _input(event: InputEvent) -> void:
 func apply_mouse_look(relative: Vector2) -> void:
 	var y_sign := -1.0 if GameConfig.invert_y else 1.0
 	if Input.is_action_pressed("free_stick") and not controls_locked:
-		# Right-click / LT Free-Stick Dangle Mode! Sweeps blade directly for slick dekes!
+		# Right-click / LT Free-Stick Dangle Mode (or Crouch Stick-on-Ice Sweep!)
 		_free_stick_active = true
-		input_stick_offset.x = clampf(input_stick_offset.x + relative.x * 0.0042, -0.92, 0.92)
-		input_stick_offset.y = clampf(input_stick_offset.y - relative.y * 0.0032, -0.25, 0.56)
-		look_yaw -= relative.x * GameConfig.mouse_sensitivity * 0.25
+		var x_lim := 1.05 if is_crouching else 0.92
+		var y_min := -0.18 if is_crouching else -0.25
+		var y_max := 0.48 if is_crouching else 0.56
+		input_stick_offset.x = clampf(input_stick_offset.x + relative.x * 0.0044, -x_lim, x_lim)
+		input_stick_offset.y = clampf(input_stick_offset.y - relative.y * 0.0032, y_min, y_max)
+		look_yaw -= relative.x * GameConfig.mouse_sensitivity * (0.18 if is_crouching else 0.25)
 	else:
 		_free_stick_active = false
 		look_yaw -= relative.x * GameConfig.mouse_sensitivity
 		look_pitch = clampf(look_pitch - relative.y * GameConfig.mouse_sensitivity * y_sign, -0.78, 0.62)
-		if not controls_locked:
-			# Subtle automatic forehand/backhand drift matching turn direction
-			input_stick_offset.x = clampf(input_stick_offset.x + relative.x * 0.0012, -0.58, 0.58)
+		if not controls_locked and not is_crouching:
+			# Subtle automatic forehand/backhand drift matching turn direction (while standing)
+			input_stick_offset.x = clampf(input_stick_offset.x + relative.x * 0.0010, -0.58, 0.58)
 			input_stick_offset.y = lerpf(input_stick_offset.y, 0.05, 0.12)
 	if camera_pivot != null:
 		if camera_pivot.top_level:
@@ -451,15 +475,18 @@ func _poll_controller_look(delta: float) -> void:
 
 	if Input.is_action_pressed("free_stick") and not controls_locked:
 		_free_stick_active = true
-		input_stick_offset.x = clampf(input_stick_offset.x + curved.x * 2.6 * delta, -0.92, 0.92)
-		input_stick_offset.y = clampf(input_stick_offset.y - curved.y * 1.9 * delta, -0.25, 0.56)
-		look_yaw -= curved.x * GameConfig.controller_sensitivity * 0.28 * delta
+		var x_lim := 1.05 if is_crouching else 0.92
+		var y_min := -0.18 if is_crouching else -0.25
+		var y_max := 0.48 if is_crouching else 0.56
+		input_stick_offset.x = clampf(input_stick_offset.x + curved.x * 2.6 * delta, -x_lim, x_lim)
+		input_stick_offset.y = clampf(input_stick_offset.y - curved.y * 1.9 * delta, y_min, y_max)
+		look_yaw -= curved.x * GameConfig.controller_sensitivity * (0.20 if is_crouching else 0.28) * delta
 	else:
 		_free_stick_active = false
 		look_yaw -= curved.x * GameConfig.controller_sensitivity * delta
 		look_pitch = clampf(look_pitch - curved.y * GameConfig.controller_sensitivity * 0.72 * y_sign * delta, -0.78, 0.62)
-		if not controls_locked:
-			input_stick_offset.x = clampf(input_stick_offset.x + curved.x * 0.95 * delta, -0.58, 0.58)
+		if not controls_locked and not is_crouching:
+			input_stick_offset.x = clampf(input_stick_offset.x + curved.x * 0.85 * delta, -0.58, 0.58)
 			input_stick_offset.y = lerpf(input_stick_offset.y, 0.05, clampf(delta * 5.0, 0.0, 1.0))
 
 
@@ -521,7 +548,7 @@ func poll_local_input(delta: float, puck: PuckController = null, all_skaters: Ar
 			avatar.set_first_person(not GameConfig.third_person_camera)
 		SoundSynth.play_sfx("cam_toggle", -5.0)
 
-	if controls_locked:
+	if controls_locked or not GameConfig.is_gameplay_input_focused():
 		input_move = Vector2.ZERO
 		input_charging = false
 		input_release_shot = false
@@ -530,6 +557,7 @@ func poll_local_input(delta: float, puck: PuckController = null, all_skaters: Ar
 		input_turbo = false
 		input_poke = false
 		input_drop_pass = false
+		input_crouch = false
 		input_goalie_dive = false
 		input_cover_puck = false
 		_was_charging = false
@@ -539,12 +567,7 @@ func poll_local_input(delta: float, puck: PuckController = null, all_skaters: Ar
 		_shoot_hold_timer = 0.0
 		return
 
-	input_move = Vector2(
-		Input.get_action_strength("move_right") - Input.get_action_strength("move_left"),
-		Input.get_action_strength("move_back") - Input.get_action_strength("move_forward")
-	)
-	if input_move.length() > 1.0:
-		input_move = input_move.normalized()
+	input_move = GameConfig.get_movement_input()
 
 	input_aim_high = Input.is_action_pressed("aim_high")
 
@@ -555,10 +578,13 @@ func poll_local_input(delta: float, puck: PuckController = null, all_skaters: Ar
 		input_dash = false
 		input_poke = false
 		input_drop_pass = false
+		input_crouch = false
 		input_goalie_dive = false
 		input_cover_puck = false
 		input_turbo = false
 		return
+
+	input_crouch = Input.is_action_pressed("crouch") and not in_goal_celebration
 
 	var can_shoot := has_shot_possession(puck, all_skaters)
 	var is_free_skate_mode := str(GameConfig.match_settings.get("mode", "quick")) in ["free_skate", "practice"]
@@ -688,9 +714,18 @@ func poll_local_input(delta: float, puck: PuckController = null, all_skaters: Ar
 		else:
 			input_charging = false
 
-	input_dash = Input.is_action_just_pressed("dash")
+	input_dash = Input.is_action_just_pressed("dash") and not is_crouching
 	input_turbo = false
 	input_poke = Input.is_action_just_pressed("poke_check") or poke_via_shoot
+
+	if is_crouching:
+		input_charging = false
+		input_release_shot = false
+		_was_charging = false
+		_shoot_pending_poke = false
+		_shoot_hold_timer = 0.0
+		if stick != null and stick.is_charging:
+			stick.cancel_charge()
 
 	# Goalie-specific moves: directional crease dive/jump (Space/E when not charging) & Cover Puck (F/Q near puck)
 	if is_goalie:
@@ -720,8 +755,11 @@ func poll_local_input(delta: float, puck: PuckController = null, all_skaters: Ar
 			_net_pending_cover_puck = true
 
 	if not Input.is_action_pressed("free_stick"):
-		# Gently recenter stick reach toward comfy forehand when not dangling
-		input_stick_offset.y = lerpf(input_stick_offset.y, 0.02, clampf(delta * 4.5, 0.0, 1.0))
+		if not is_crouching:
+			# While standing, gently gravitate stick back toward skater's dominant hand side & comfy reach
+			var dom_x := 0.36 * (stick.handedness_sign if stick != null else 1.0)
+			input_stick_offset.x = lerpf(input_stick_offset.x, dom_x, clampf(delta * 3.2, 0.0, 1.0))
+			input_stick_offset.y = lerpf(input_stick_offset.y, 0.02, clampf(delta * 4.5, 0.0, 1.0))
 
 
 func step_simulation(delta: float, puck: PuckController, all_skaters: Array) -> void:
@@ -738,12 +776,16 @@ func step_simulation(delta: float, puck: PuckController, all_skaters: Array) -> 
 			velocity = (global_position - prev_pos) / delta
 		if not is_local_human:
 			look_yaw = lerp_angle(look_yaw, _net_yaw, clampf(delta * 18.0, 0.0, 1.0))
+			is_crouching = _net_crouching
+		else:
+			is_crouching = input_crouch and not _crouch_exhausted_lock and stamina > 0.02
+		crouch_blend = lerpf(crouch_blend, 1.0 if is_crouching else 0.0, clampf(delta * 13.0, 0.0, 1.0))
 		rotation.y = look_yaw
 		var aim_fwd := -global_transform.basis.z
 		if stick != null:
 			if not is_local_human:
 				stick.charge_amount = lerpf(stick.charge_amount, _net_charge, clampf(delta * 18.0, 0.0, 1.0))
-			stick.step_stick(delta, self, puck, _net_stick if not is_local_human else input_stick_offset, input_aim_high, look_pitch, _net_charge > 0.05 if not is_local_human else input_charging, false, false, aim_fwd, false, input_turbo, input_move.length() > 0.1)
+			stick.step_stick(delta, self, puck, _net_stick if not is_local_human else input_stick_offset, input_aim_high, look_pitch, _net_charge > 0.05 if not is_local_human else input_charging, false, false, aim_fwd, false, input_turbo, input_move.length() > 0.1, [], is_crouching, crouch_blend, false)
 		_update_camera_and_avatar(delta, puck)
 		return
 
@@ -771,6 +813,8 @@ func step_simulation(delta: float, puck: PuckController, all_skaters: Array) -> 
 		recent_rough_timer = maxf(0.0, recent_rough_timer - delta)
 	if faceoff_check_grace_timer > 0.0:
 		faceoff_check_grace_timer = maxf(0.0, faceoff_check_grace_timer - delta)
+	if _standup_pickup_timer > 0.0:
+		_standup_pickup_timer = maxf(0.0, _standup_pickup_timer - delta)
 	if _celly_timer > 0.0:
 		_celly_timer = maxf(0.0, _celly_timer - delta)
 		if _celly_timer <= 0.0:
@@ -876,9 +920,36 @@ func step_simulation(delta: float, puck: PuckController, all_skaters: Array) -> 
 	if wish_dir.length() > 1.0:
 		wish_dir = wish_dir.normalized()
 
-	# Body Check lunge for skaters (requires CHECK_COST stamina; no sprint/shot-turbo!)
+	# Crouch / Stick-on-Ice / Goalie Butterfly Stance (drains stamina, cannot be held indefinitely!)
+	if _crouch_exhausted_lock and stamina >= CROUCH_MIN_START_STAMINA:
+		_crouch_exhausted_lock = false
+	var wants_crouch := input_crouch and stun_timer <= 0.0 and knockdown_timer <= 0.0 and over_boards_phase == 0 and not controls_locked and not in_stoppage_setup and not in_goal_celebration and goalie_dive_timer <= 0.0 and dash_timer <= 0.0
+	if wants_crouch:
+		if is_crouching:
+			if stamina <= 0.01:
+				is_crouching = false
+				_crouch_exhausted_lock = true
+				_notify_stamina_denied("crouch")
+		elif not _crouch_exhausted_lock and stamina >= CROUCH_MIN_START_STAMINA:
+			is_crouching = true
+			stamina = maxf(0.0, stamina - CROUCH_ENTRY_COST)
+			_stamina_regen_cd = maxf(_stamina_regen_cd, GOALIE_REGEN_DELAY if is_goalie else STAMINA_REGEN_DELAY)
+			if stick != null and stick.is_charging:
+				stick.cancel_charge()
+			input_charging = false
+			input_release_shot = false
+			_was_charging = false
+	else:
+		is_crouching = false
+
+	if _was_crouching and not is_crouching:
+		_standup_pickup_timer = STANDUP_MAGNET_GRACE
+	_was_crouching = is_crouching
+	crouch_blend = lerpf(crouch_blend, 1.0 if is_crouching else 0.0, clampf(delta * 13.0, 0.0, 1.0))
+
+	# Body Check lunge for skaters (requires CHECK_COST stamina; disabled while crouched!)
 	var fired_check := false
-	if not is_goalie and input_dash and stun_timer <= 0.0 and not controls_locked:
+	if not is_goalie and not is_crouching and input_dash and stun_timer <= 0.0 and not controls_locked:
 		if not input_charging and faceoff_check_grace_timer <= 0.0:
 			if stamina >= CHECK_COST:
 				stamina = maxf(0.0, stamina - CHECK_COST)
@@ -896,7 +967,20 @@ func step_simulation(delta: float, puck: PuckController, all_skaters: Array) -> 
 	var horiz_vel := Vector3(velocity.x, 0.0, velocity.z)
 	var goalie_fresh := get_goalie_freshness()
 	turbo_active = false
-	if is_goalie:
+	var stick_sweep_spd := absf(input_stick_offset.x - _prev_crouch_stick_x) / maxf(delta, 0.001)
+	_prev_crouch_stick_x = input_stick_offset.x
+	if is_crouching:
+		var base_crouch_drain := GOALIE_CROUCH_DRAIN if is_goalie else CROUCH_STAMINA_DRAIN
+		var sweep_extra := CROUCH_SWEEP_EXTRA_DRAIN if stick_sweep_spd > 0.55 else 0.0
+		stamina = maxf(0.0, stamina - (base_crouch_drain + sweep_extra) * delta)
+		_stamina_regen_cd = maxf(_stamina_regen_cd, GOALIE_REGEN_DELAY if is_goalie else STAMINA_REGEN_DELAY)
+		if stamina <= 0.01:
+			is_crouching = false
+			_was_crouching = false
+			_crouch_exhausted_lock = true
+			_standup_pickup_timer = STANDUP_MAGNET_GRACE
+			_notify_stamina_denied("crouch")
+	elif is_goalie:
 		var pushing_crease := wish_dir.length() > 0.22 and stun_timer <= 0.0 and not controls_locked
 		if pushing_crease and horiz_vel.length() > 1.8:
 			stamina = maxf(0.0, stamina - GOALIE_MOVE_DRAIN * delta)
@@ -914,7 +998,7 @@ func step_simulation(delta: float, puck: PuckController, all_skaters: Array) -> 
 		if _stamina_regen_cd <= 0.0 and dash_timer <= 0.0:
 			stamina = minf(MAX_STAMINA, stamina + STAMINA_REGEN * team_stamina_regen_mult * delta)
 
-	var max_spd := GOALIE_SPEED if is_goalie else MAX_SKATE_SPEED
+	var max_spd := (GOALIE_SPEED if is_goalie else MAX_SKATE_SPEED) * ((GOALIE_CROUCH_SPEED_MULT if is_goalie else CROUCH_SPEED_MULT) if is_crouching else 1.0)
 	var goalie_tired := is_goalie_exhausted()
 
 	var is_stopping := false
@@ -963,7 +1047,7 @@ func step_simulation(delta: float, puck: PuckController, all_skaters: Array) -> 
 				if is_local_human:
 					GameConfig.rumble(0.18, 0.12, 0.14)
 		elif wish_mag > 0.05:
-			var accel := SKATE_ACCEL * (1.42 if _brake_boost_timer > 0.0 else 1.0)
+			var accel := SKATE_ACCEL * (1.42 if _brake_boost_timer > 0.0 else 1.0) * (0.58 if (is_crouching and not is_goalie) else 1.0)
 			horiz_vel += wish_dir * accel * delta
 			if dash_timer <= 0.0 and horiz_vel.length() > max_spd:
 				horiz_vel = horiz_vel.lerp(horiz_vel.normalized() * max_spd, clampf(delta * 6.5, 0.0, 1.0))
@@ -1078,9 +1162,9 @@ func step_simulation(delta: float, puck: PuckController, all_skaters: Array) -> 
 			input_release_shot = false
 			_was_charging = false
 
-	var allow_charging := input_charging
-	var allow_release_shot := input_release_shot
-	var allow_poke := input_poke and faceoff_check_grace_timer <= 0.0 and not controls_locked and stun_timer <= 0.0
+	var allow_charging := input_charging and not is_crouching
+	var allow_release_shot := input_release_shot and not is_crouching
+	var allow_poke := input_poke and not is_crouching and faceoff_check_grace_timer <= 0.0 and not controls_locked and stun_timer <= 0.0
 	if not is_goalie and stick != null:
 		# Gate authoritative shot start/release on SHOT_MIN_STAMINA and deduct scaled shot stamina on release
 		if allow_charging and not stick.is_charging and stamina < SHOT_MIN_STAMINA:
@@ -1122,7 +1206,10 @@ func step_simulation(delta: float, puck: PuckController, all_skaters: Array) -> 
 			not in_stoppage_setup,
 			false,
 			actively_skating,
-			all_skaters
+			all_skaters,
+			is_crouching,
+			crouch_blend,
+			_standup_pickup_timer > 0.0
 		)
 		if is_local_human and vr_rig != null and XRManager.is_vr_active():
 			var vr_pose: Dictionary = vr_rig.call("compute_two_hand_stick_pose", delta, is_goalie)
@@ -1472,6 +1559,8 @@ func _check_body_checks(all_skaters: Array, puck: PuckController = null, check_v
 				check_power *= 0.72 # High resistance when being deliberately targeted!
 			elif other_is_goalie:
 				check_power *= 0.65
+			elif other_body.get("is_crouching") == true:
+				check_power *= 1.24 # Crouched skaters are off-balance and easier to knock over!
 			var victim_near_boards := GameConfig.rink_signed_distance(other_body.global_position) > -2.6
 			if _arena_cache == null or not is_instance_valid(_arena_cache):
 				_arena_cache = get_tree().get_first_node_in_group("arena")
@@ -1591,6 +1680,11 @@ func _on_trip_committed(offender: Node, victim: Node, world_pos: Vector3) -> voi
 func _update_camera_and_avatar(delta: float, puck: PuckController) -> void:
 	var horiz_speed := Vector2(velocity.x, velocity.z).length()
 	if avatar != null:
+		if not is_bot and not is_local_human:
+			avatar.set_speaking_indicator(
+				VoiceChatManager.is_peer_speaking(player_id),
+				VoiceChatManager.get_peer_speaking_level(player_id)
+			)
 		var puck_pos := puck.global_position if puck != null else Vector3.ZERO
 		var ch_amt := stick.charge_amount if stick != null else 0.0
 		var ch_side := (-1.0 if stick.stick_offset.x < -0.1 else 1.0) if stick != null else 1.0
@@ -1610,7 +1704,7 @@ func _update_camera_and_avatar(delta: float, puck: PuckController) -> void:
 		var celly_prog := (1.0 - clampf(_celly_timer / maxf(_celly_duration, 0.01), 0.0, 1.0)) if active_celly > 0 else 0.0
 		if snow_particles != null and (active_celly == CellyType.KNEE_SLIDE or active_celly == CellyType.SUPERMAN_SLIDE) and horiz_speed > 2.2:
 			snow_particles.emitting = true
-		avatar.update_animation(delta, horiz_speed, puck_pos, knockdown_timer > 0.0, ch_amt, ch_side, _goalie_dive_roll, exh, angry, active_celly, celly_prog)
+		avatar.update_animation(delta, horiz_speed, puck_pos, knockdown_timer > 0.0, ch_amt, ch_side, _goalie_dive_roll, exh, angry, active_celly, celly_prog, crouch_blend)
 
 
 func update_spatial_audio(delta: float, listener_node: Node3D) -> void:
@@ -1770,6 +1864,7 @@ func _poll_vr_local_input(delta: float, puck: PuckController, all_skaters: Array
 		input_turbo = false
 		input_poke = false
 		input_drop_pass = false
+		input_crouch = false
 		input_goalie_dive = false
 		input_cover_puck = false
 		_was_charging = false
@@ -1876,7 +1971,8 @@ func _update_local_camera(delta: float) -> void:
 		)
 		shake_roll = sin(_shake_time * 0.91) * total_shake * 0.015
 
-	var eye_height := 0.62 if knockdown_timer > 0.0 else 1.54
+	var standing_eye := lerpf(1.54, 0.98 if is_goalie else 1.04, crouch_blend)
+	var eye_height := 0.62 if knockdown_timer > 0.0 else standing_eye
 	var kd_roll := 0.34 if knockdown_timer > 0.0 else 0.0
 	var celly_yaw_extra := 0.0
 	var celly_pitch_extra := 0.0
@@ -1942,6 +2038,7 @@ func apply_remote_input(data: Dictionary) -> void:
 		input_poke = true
 	if bool(data.get("dp", false)):
 		input_drop_pass = true
+	input_crouch = bool(data.get("cr", false))
 	if bool(data.get("gd", false)):
 		input_goalie_dive = true
 	if bool(data.get("cp", false)):
@@ -1979,17 +2076,19 @@ func serialize_input_packet() -> Dictionary:
 		"tb": input_turbo,
 		"p": p,
 		"dp": dp,
+		"cr": input_crouch,
 		"gd": gd,
 		"cp": cp,
 	}
 
 
-func apply_network_snapshot(pos: Vector3, yaw: float, st_off: Vector2, chg: float, exhausted: bool = false, net_stamina: float = -1.0, net_turbo: bool = false) -> void:
+func apply_network_snapshot(pos: Vector3, yaw: float, st_off: Vector2, chg: float, exhausted: bool = false, net_stamina: float = -1.0, net_turbo: bool = false, net_crouching: bool = false) -> void:
 	_net_pos = pos
 	_net_yaw = yaw
 	_net_stick = st_off
 	_net_charge = chg
 	_net_exhausted = exhausted
+	_net_crouching = net_crouching
 	if net_stamina >= 0.0:
 		stamina = net_stamina
 		turbo_active = net_turbo

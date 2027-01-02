@@ -14,13 +14,15 @@ Godot 4.8 3D physics hockey game (`game/`, main scene `game/scenes/Main.tscn`) w
 
 - **Godot headless suite:** `godot --headless --path game -s res://scripts/tests/HeadlessVerify.gd`
 - **Relay server tests:** `npm --prefix server test`
+- **Multiplayer E2E suite:** `node server/test/multiplayer_e2e.js`
 
 ## Autoload Singletons (`game/project.godot`)
 
 - `GameConfig` (`game/scripts/autoload/GameConfig.gd`, ~1,248 lines) — match settings, tuning constants, bindings, user prefs.
 - `XRManager` (`game/scripts/autoload/XRManager.gd`, ~386 lines) — OpenXR lifecycle & state.
 - `SoundSynth` (`game/scripts/autoload/SoundSynth.gd`, ~1,400 lines) — procedural audio synth.
-- `NetworkManager` (`game/scripts/autoload/NetworkManager.gd`, ~881 lines) — room codes, WebSocket relay client, host/peer sync.
+- `NetworkManager` (`game/scripts/autoload/NetworkManager.gd`, ~1,000 lines) — room codes, WebSocket relay client, host/peer sync.
+- `VoiceChatManager` (`game/scripts/autoload/VoiceChatManager.gd`, ~600 lines) — proximity voice chat, mic capture, 2D/3D playback & live-play clarity.
 
 ## File Map
 
@@ -32,8 +34,9 @@ Godot 4.8 3D physics hockey game (`game/`, main scene `game/scenes/Main.tscn`) w
   - `MatchRefModeController.gd` (674 lines) — player ref mode input, manual whistle hold/select, faceoff drop, penalty/ref HUD sync
   - `MatchPracticeController.gd` (421 lines) — Free Skate / Practice drills, training lesson config, practice targets
   - `MatchSpectatorController.gd` (290 lines) — 5 spectator camera views, arena-bounded free-cam, input & HUD
-  - `MatchIntroController.gd` (269 lines) — pre-match broadcast intro skate-outs & camera choreography
+  - `MatchIntroController.gd` (620 lines) — pre-match broadcast intro skate-outs, refs-first choreography & 60/40 skip vote
   - `MatchReplayController.gd` (180 lines) — instant goal replay ring-buffer & slow-mo broadcast playback
+  - `VoiceCodec.gd` (192 lines) — 16 kHz mono IMA-ADPCM voice codec & binary framing
   - `PlayerController.gd` (1,920 lines) — skating, stops, checks, turbo, cameras, input
   - `ArenaBuilder.gd` (1,606 lines) — procedural rink, boards, glass, goals, bleachers, jumbotron
   - `RefereeController.gd` (1,582 lines) — referee skating, gestures, whistle, AI/player ref controller
@@ -50,10 +53,11 @@ Godot 4.8 3D physics hockey game (`game/`, main scene `game/scenes/Main.tscn`) w
   - `MatchHUDWidgets.gd` (712 lines) — custom `Control` widgets (`AimReticle`, `TurboFireDial`, `ScreenIndicators`, `PenaltyWheel`, `AuthorityDeltaOverlay`)
   - `MainMenu.gd` (1,158 lines) — title screen, quick match/practice/ref entry
   - `TrainingGuideWindow.gd` (831 lines) — in-game training guide overlay
-  - `LobbyUI.gd` (564 lines) — online room lobby & team/bot config
-  - `SettingsPanel.gd` (535 lines), `VRSettingsPanel.gd` (533 lines), `UIStyle.gd` (77 lines)
-- **Shaders & Tests:** `game/assets/shaders/glossy_ice.gdshader`, `bubbly_toon.gdshader`, `game/scripts/tests/HeadlessVerify.gd`
-- **Relay Server (`server/`):** `server/index.js` (~18.5 KB), `server/test/relay.test.js`
+  - `LobbyUI.gd` (1,363 lines) — online/local room lobby, ready-up/countdown, collapsible cards & team/bot config
+  - `CustomizationStudio.gd` (538 lines) & `AvatarPreviewStage.gd` (461 lines) — 3D Skater/Goalie/Ref customization studio & orbit preview
+  - `SettingsPanel.gd` (683 lines), `VRSettingsPanel.gd` (533 lines), `UIStyle.gd` (77 lines)
+- **Shaders & Tests:** `game/assets/shaders/glossy_ice.gdshader`, `bubbly_toon.gdshader`, `game/scripts/tests/HeadlessVerify.gd`, `game/scripts/tests/MultiplayerVerify.gd`
+- **Relay Server (`server/`):** `server/index.js` (~21 KB), `server/test/relay.test.js`, `server/test/multiplayer_e2e.js`
 
 ## `MatchController.gd` Section Index (Approximate Lines)
 

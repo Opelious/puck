@@ -9,6 +9,10 @@ const MAX_PLAYERS_PER_ROOM = 64; // 14 active players + anyone who wants to spec
 const MAX_ROOMS = 250;
 const HEARTBEAT_MS = 30000;
 const MAX_MISSED_HEARTBEATS = 2;
+const VOICE_MAGIC = 0x56; // 'V' binary voice frame
+const VOICE_MIN_BYTES = 9;
+const VOICE_MAX_BYTES = 1024;
+const VOICE_MAX_PKTS_PER_SEC = 40;
 
 function getRoomTeamSize(room) {
   const raw = Number(room.settings && room.settings.team_size);
@@ -56,6 +60,33 @@ function sanitizeName(raw) {
     .trim()
     .slice(0, 18);
   return cleaned || 'Skater';
+}
+
+function clampInt(val, min, max, fallback) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(n)));
+}
+
+function sanitizeAppearance(raw, fallbackColorIndex = 0) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  return {
+    jn: clampInt(src.jn, 1, 99, 19),
+    hc: clampInt(src.hc, 0, 8, clampInt(fallbackColorIndex, 0, 8, 0)),
+    ac: clampInt(src.ac, 0, 7, 1),
+    ey: clampInt(src.ey, 0, 4, 0),
+    bd: clampInt(src.bd, 0, 2, 1),
+    tp: clampInt(src.tp, 0, 7, 2),
+    sh: clampInt(src.sh, 0, 4, 0),
+    gl: clampInt(src.gl, 0, 3, 0),
+    sk: clampInt(src.sk, 0, 5, 0),
+    lh: Boolean(src.lh),
+    gp: clampInt(src.gp, 0, 4, 0),
+    gm: clampInt(src.gm, 0, 4, 0),
+    rh: clampInt(src.rh, 0, 3, 0),
+    ra: clampInt(src.ra, 0, 3, 0),
+    rw: clampInt(src.rw, 0, 2, 0),
+  };
 }
 
 function sanitizeCode(raw) {
@@ -106,8 +137,10 @@ function createRelayServer() {
       name: p.name,
       team: p.team,
       isGoalie: Boolean(p.isGoalie),
-      ready: p.ready,
+      ready: Boolean(p.ready),
+      inMenu: Boolean(p.inMenu),
       colorIndex: p.colorIndex,
+      appearance: p.appearance || sanitizeAppearance(null, p.colorIndex),
       isHost: p.peerId === room.hostId,
     }));
   }
@@ -244,15 +277,41 @@ function createRelayServer() {
     ws.missedPings = 0;
     ws._roomCode = null;
     ws._peerId = null;
+    ws._voiceWindowStart = 0;
+    ws._voiceWindowCount = 0;
 
     ws.on('pong', () => {
       ws.isAlive = true;
       ws.missedPings = 0;
     });
 
-    ws.on('message', (rawBuf) => {
+    ws.on('message', (rawBuf, isBinary) => {
       ws.isAlive = true;
       ws.missedPings = 0;
+      if (isBinary) {
+        const buf = Buffer.isBuffer(rawBuf) ? rawBuf : Buffer.from(rawBuf);
+        if (buf.length < VOICE_MIN_BYTES || buf.length > VOICE_MAX_BYTES || buf[0] !== VOICE_MAGIC) {
+          return;
+        }
+        const room = ws._roomCode ? rooms.get(ws._roomCode) : null;
+        if (!room || !ws._peerId) return;
+        const now = Date.now();
+        if (now - ws._voiceWindowStart >= 1000) {
+          ws._voiceWindowStart = now;
+          ws._voiceWindowCount = 0;
+        }
+        if (ws._voiceWindowCount >= VOICE_MAX_PKTS_PER_SEC) return;
+        ws._voiceWindowCount++;
+        const out = Buffer.from(buf);
+        out.writeUInt16LE(ws._peerId & 0xffff, 1);
+        for (const peer of room.peers.values()) {
+          if (peer.peerId !== ws._peerId && peer.ws.readyState === WebSocket.OPEN) {
+            peer.ws.send(out, { binary: true });
+          }
+        }
+        return;
+      }
+
       let msg;
       try {
         msg = JSON.parse(rawBuf.toString('utf8'));
@@ -287,13 +346,17 @@ function createRelayServer() {
             settings: typeof msg.settings === 'object' && msg.settings !== null ? msg.settings : {},
             peers: new Map(),
           };
+          const hostColor = Number.isInteger(msg.colorIndex) ? Math.abs(msg.colorIndex) % 9 : 0;
+          const hostAppearance = sanitizeAppearance(msg.appearance, hostColor);
           room.peers.set(1, {
             peerId: 1,
             name,
             team: 0,
             isGoalie: false,
-            ready: true,
-            colorIndex: 0,
+            ready: false,
+            inMenu: false,
+            colorIndex: hostAppearance.hc,
+            appearance: hostAppearance,
             ws,
           });
           rooms.set(code, room);
@@ -354,13 +417,17 @@ function createRelayServer() {
             }
           }
 
+          const joinColor = Number.isInteger(msg.colorIndex) ? Math.abs(msg.colorIndex) % 9 : (peerId - 1) % 9;
+          const joinAppearance = sanitizeAppearance(msg.appearance, joinColor);
           room.peers.set(peerId, {
             peerId,
             name,
             team,
             isGoalie: false,
-            ready: true,
-            colorIndex: (peerId - 1) % 6,
+            ready: false,
+            inMenu: false,
+            colorIndex: joinAppearance.hc,
+            appearance: joinAppearance,
             ws,
           });
           ws._roomCode = code;
@@ -422,7 +489,12 @@ function createRelayServer() {
             peer.isGoalie = reqGoalie;
           }
           if (typeof msg.ready === 'boolean') peer.ready = msg.ready;
-          if (Number.isInteger(msg.colorIndex)) peer.colorIndex = Math.abs(msg.colorIndex) % 6;
+          if (typeof msg.inMenu === 'boolean') peer.inMenu = msg.inMenu;
+          if (Number.isInteger(msg.colorIndex)) peer.colorIndex = Math.abs(msg.colorIndex) % 9;
+          if (msg.appearance && typeof msg.appearance === 'object') {
+            peer.appearance = sanitizeAppearance(msg.appearance, peer.colorIndex);
+            peer.colorIndex = peer.appearance.hc;
+          }
 
           const players = serializePeers(room);
           for (const p of room.peers.values()) {
@@ -474,7 +546,14 @@ function createRelayServer() {
             room.settings = msg.settings;
           }
           if (typeof msg.inMatch === 'boolean') {
+            const wasInMatch = Boolean(room.inMatch);
             room.inMatch = msg.inMatch;
+            if (wasInMatch && !room.inMatch) {
+              for (const p of room.peers.values()) {
+                p.ready = false;
+                p.inMenu = false;
+              }
+            }
           }
           const players = serializePeers(room);
           for (const p of room.peers.values()) {

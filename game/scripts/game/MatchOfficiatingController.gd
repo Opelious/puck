@@ -37,7 +37,7 @@ func on_infraction_committed(infraction_type: String, offender: Node, victim: No
 		var clearly_seen := bool(mc.referee.call("can_clearly_see_position", world_pos, sight_range, sight_dot))
 		if not clearly_seen:
 			if bool(mc.referee.call("is_view_shaking")):
-				mc._show_callout("VIEW SHAKING — HOLD STEADY TO READ PLAYS!", Color(1.0, 0.64, 0.28))
+				mc.push_ref_cue("HOLD STEADY", Color(1.0, 0.64, 0.28))
 			# In 2-Ref mode with an AI partner ref: partner uses realistic sightline, occlusion & imperfect read!
 			if mc.is_two_ref_mode and mc.partner_referee != null and is_instance_valid(mc.partner_referee) and not bool(mc.partner_referee.get("is_player_controlled")):
 				var p_idx: int = 1 - mc.local_ref_idx
@@ -53,7 +53,6 @@ func on_infraction_committed(infraction_type: String, offender: Node, victim: No
 								mc._ai_ref_recent_call_cd = 12.0
 								if call_penalty(infraction_type, off_pc, false, false):
 									record_ref_unit_good_call(p_idx, 0.24)
-									mc._show_callout("PARTNER REF CALLED %s ON %s!" % [infraction_type, off_pc.display_name.to_upper()], Color(0.36, 0.94, 1.0))
 			return
 
 		var win_dur := lerpf(2.8, 4.2, mc.ref_manual_meter)
@@ -198,7 +197,8 @@ func on_goalie_puck_covered(goalie: PlayerController, world_pos: Vector3) -> voi
 		var clear_dir := (g_fwd * 0.55 + Vector3(side_sign * 0.85, 0.0, 0.0)).normalized()
 		mc.puck.apply_hockey_hit(clear_dir * 12.5 + Vector3(0.0, 0.6, 0.0), 0.0, goalie.player_id, goalie.display_name, goalie.team, false)
 		SoundSynth.play_sfx_3d("pad_save", world_pos, 0.0, 1.0, 32.0, 6.5)
-		mc._show_callout("GOALIE TRAP & CLEAR!", Color(0.32, 0.94, 1.0))
+		if mc.hud != null:
+			mc.hud.add_kill_feed_entry(goalie.display_name, goalie.team, "", GameConfig.TEAM_SPECTATOR, "TRAP & CLEAR")
 		return
 
 	# Freeze the puck under the goalie's glove!
@@ -322,7 +322,7 @@ func on_referee_hit_by_puck(impact_speed: float, _world_pos: Vector3) -> void:
 	mc.ref_stats["puck_hits"] = int(mc.ref_stats.get("puck_hits", 0)) + 1
 	SoundSynth.play_sfx("crowd_boo", -4.5, 1.02)
 	GameConfig.rumble(0.32, 0.28, 0.16)
-	mc._show_callout("HIT BY PUCK! STAY OUT OF PLAY!", Color(1.0, 0.36, 0.26))
+	mc.push_ref_cue("HIT BY PUCK", Color(1.0, 0.36, 0.26))
 
 
 func grant_ref_checked_authority_burst(offender: PlayerController) -> float:
@@ -335,7 +335,8 @@ func grant_ref_checked_authority_burst(offender: PlayerController) -> float:
 	var base_burst := 0.28 if hits == 0 else (0.10 if hits == 1 else 0.0)
 	mc._ref_check_team_hits[tid] = {"count": hits + 1, "timer": 25.0}
 	if base_burst <= 0.001:
-		mc._show_callout("CHECKED BY %s!" % offender.display_name.to_upper(), Color(1.0, 0.56, 0.30))
+		if mc.hud != null:
+			mc.hud.add_kill_feed_entry(offender.display_name, offender.team, "REFEREE", GameConfig.TEAM_REFEREE, "REF CHECKED")
 		return 0.0
 	var gained := add_ref_authority(base_burst, false)
 	if gained > 0.001:
@@ -345,7 +346,8 @@ func grant_ref_checked_authority_burst(offender: PlayerController) -> float:
 			mc._ref_check_burst_amount = minf(1.0, mc._ref_check_burst_amount + gained)
 		mc._ref_check_burst_team = tid
 		mc._ref_check_burst_timer = 20.0
-		mc._show_callout("REF CHECKED BY %s!" % offender.display_name.to_upper(), Color(1.0, 0.78, 0.24))
+		if mc.hud != null:
+			mc.hud.add_kill_feed_entry(offender.display_name, offender.team, "REFEREE", GameConfig.TEAM_REFEREE, "REF CHECKED")
 	return gained
 
 
@@ -360,7 +362,7 @@ func register_ref_clean_control_call() -> void:
 	if mc.ref_collusion_recover_calls <= 0:
 		mc.ref_collusion_stunted = false
 		notify_ref_authority_delta(0.15)
-		mc._show_callout("CONTROL REGAINED!", Color(0.28, 0.96, 0.72))
+		mc.trigger_ref_success_pulse()
 
 
 func handle_ref_collusion_check(target: PlayerController) -> bool:
@@ -389,7 +391,7 @@ func handle_ref_collusion_check(target: PlayerController) -> bool:
 		mc.ref_collusion_stunted = true
 		mc.ref_collusion_recover_calls = 3
 		notify_ref_authority_delta(-0.18)
-		mc._show_callout("SUSPICIOUS CALL — 3 CLEAN CALLS TO REGAIN CONTROL!", Color(1.0, 0.56, 0.24))
+		mc.push_ref_cue("SUSPICIOUS CALL", Color(1.0, 0.56, 0.24))
 	else:
 		mc.ref_authority_revoked = true
 		mc.ref_collusion_stunted = false
@@ -397,7 +399,6 @@ func handle_ref_collusion_check(target: PlayerController) -> bool:
 		mc.ref_manual_meter = 0.0
 		notify_ref_authority_delta(-0.50)
 		SoundSynth.play_sfx("bonk", -1.5, 0.68)
-		mc._show_callout("COLLUSION EXPOSED! CREDIBILITY REVOKED!", Color(1.0, 0.24, 0.24))
 		if mc.hud != null:
 			mc.hud.add_kill_feed_entry("REFEREE", GameConfig.TEAM_REFEREE, "REPEAT COLLUSION", GameConfig.TEAM_CORAL, "CREDIBILITY LOST")
 	return true
@@ -435,13 +436,13 @@ func open_manual_penalty_wheel(target: PlayerController, click_mode: bool = fals
 	if not mc.is_ref_mode or not mc.penalties_enabled or not phase_ok:
 		return false
 	if not can_ref_initiate_call(mc.local_ref_idx):
-		mc._show_callout("PARTNER REF MAKING CALL — STAND BY (NO INTERFERENCE)!", Color(1.0, 0.72, 0.24))
+		mc.trigger_ref_denied(false)
 		return false
 	if mc.ref_manual_meter < mc.MANUAL_PENALTY_MIN_COST - 0.005:
-		mc._show_callout("NEED AT LEAST %d%% AUTHORITY TO OPEN PENALTY WHEEL!" % int(round(mc.MANUAL_PENALTY_MIN_COST * 100.0)), Color(1.0, 0.55, 0.30))
+		mc.trigger_ref_denied(true)
 		return false
 	if target == null or not is_instance_valid(target) or target.is_goalie or target.in_penalty_box:
-		mc._show_callout("AIM AT A SKATER TO OPEN THE PENALTY WHEEL!", Color(1.0, 0.84, 0.28))
+		mc.trigger_ref_denied(false)
 		return false
 	claim_ref_call(mc.local_ref_idx, "penalty_wheel", 3.5)
 	mc._penalty_wheel_open = true
@@ -517,7 +518,7 @@ func confirm_manual_penalty_wheel() -> bool:
 	var pen_type := str(mc.MANUAL_PENALTY_IDS[idx % mc.MANUAL_PENALTY_IDS.size()])
 	var pen_cost := get_manual_penalty_cost(idx)
 	if mc.ref_manual_meter < pen_cost - 0.005:
-		mc._show_callout("NEED %d%% AUTHORITY FOR %s!" % [int(round(pen_cost * 100.0)), pen_type], Color(1.0, 0.55, 0.30))
+		mc.trigger_ref_denied(true)
 		return false
 	var was_collusion := is_penalty_collusion_suspect(target.team)
 	handle_ref_collusion_check(target)
@@ -534,13 +535,13 @@ func confirm_manual_penalty_wheel() -> bool:
 		if not mc.ref_authority_revoked:
 			mc.ref_fast_regen_timer = mc.REF_FAST_REGEN_DURATION
 		if not was_collusion:
-			mc._show_callout("VALID MANUAL CALL: %s!" % pen_type, Color(0.28, 0.96, 0.72))
+			mc.trigger_ref_success_pulse()
 	else:
 		mc.ref_stats["bad_calls"] = int(mc.ref_stats.get("bad_calls", 0)) + 1
 		mc.ref_fast_regen_timer = 0.0
 		record_ref_unit_bad_call(mc.local_ref_idx, 0.85, false)
 		if not was_collusion:
-			mc._show_callout("INCORRECT MANUAL CALL: %s!" % pen_type, Color(1.0, 0.54, 0.30))
+			mc.push_ref_cue("WRONG CALL", Color(1.0, 0.54, 0.30))
 	claim_ref_call(mc.local_ref_idx, "penalty", 2.4)
 	sync_local_meter_to_ref_state()
 	return true
@@ -576,7 +577,7 @@ func record_ref_infraction_ignored(offender_team: int, clean_seen: bool) -> void
 		if f_pct < 92:
 			SoundSynth.play_sfx("crowd_boo", -4.5, randf_range(0.95, 1.04))
 			notify_ref_authority_delta(-0.10)
-			mc._show_callout("ONE-SIDED CALLING! LET %s SLIDE!" % GameConfig.get_team_name(offender_team), Color(1.0, 0.60, 0.26))
+			mc.push_ref_cue("ONE-SIDED", Color(1.0, 0.60, 0.26))
 
 
 func get_ref_warning_effectiveness() -> float:
@@ -614,7 +615,7 @@ func record_ref_penalty_called(penalized_team: int = -1) -> void:
 				mc.ref_favored_team = -1
 				if was_biased:
 					notify_ref_authority_delta(0.12)
-					mc._show_callout("FAIR OFFICIATING — CALLING IT BOTH WAYS!", Color(0.28, 0.96, 0.72))
+					mc.trigger_ref_success_pulse()
 		elif ign_opp > 0 and pen_this > pen_opp:
 			# Piling penalties onto one team while ignoring the other team's infractions dwindles authority gain!
 			mc.ref_bias_score = minf(1.5, mc.ref_bias_score + 0.30)
@@ -623,7 +624,7 @@ func record_ref_penalty_called(penalized_team: int = -1) -> void:
 			if f_pct < 90:
 				SoundSynth.play_sfx("crowd_boo", -4.0, randf_range(0.94, 1.04))
 				notify_ref_authority_delta(-0.10)
-				mc._show_callout("CALL IT BOTH WAYS! ONE-SIDED OFFICIATING!", Color(1.0, 0.56, 0.26))
+				mc.push_ref_cue("ONE-SIDED", Color(1.0, 0.56, 0.26))
 
 
 func is_skater_in_rough_play(target: PlayerController, skater_list: Array) -> bool:
@@ -644,7 +645,7 @@ func try_ref_issue_live_warning(skater_list: Array) -> bool:
 	if not mc.is_ref_mode or mc.phase != mc.Phase.PLAYING or mc.referee == null or not is_instance_valid(mc.referee):
 		return false
 	if not can_ref_initiate_call(mc.local_ref_idx):
-		mc._show_callout("PARTNER REF MAKING CALL — STAND BY (NO INTERFERENCE)!", Color(1.0, 0.72, 0.24))
+		mc.trigger_ref_denied(false)
 		return false
 
 	# Path A: Seen infraction active -> warn the offender & wave play ON (no stoppage!) while earning weighted Authority!
@@ -670,19 +671,21 @@ func try_ref_issue_live_warning(skater_list: Array) -> bool:
 		mc.ref_stats["warnings_issued"] = int(mc.ref_stats.get("warnings_issued", 0)) + 1
 		mc.ref_stats["good_calls"] = int(mc.ref_stats.get("good_calls", 0)) + 1
 		if eff < 0.55:
-			mc._show_callout("WEAK WARNING: %s — BACK IT UP WITH A PENALTY!" % off_pc.display_name.to_upper(), Color(1.0, 0.56, 0.30))
+			mc.push_ref_cue("WEAK WARNING", Color(1.0, 0.56, 0.30))
 		else:
-			mc._show_callout("LIVE WARNING (%s): %s — PLAY ON!" % [inf_type, off_pc.display_name.to_upper()], Color(0.32, 0.96, 0.80))
+			mc.trigger_ref_success_pulse()
+			if mc.hud != null:
+				mc.hud.add_kill_feed_entry("REFEREE", GameConfig.TEAM_REFEREE, off_pc.display_name, off_pc.team, "WARNING")
 		return true
 
 	# Path B: Proactive live warning on an aimed skater engaged in rough / physical play (no stoppage!)
 	var aimed := mc.referee.call("get_aimed_skater", skater_list, 30.0) as PlayerController
 	if aimed == null or not is_instance_valid(aimed):
-		mc._show_callout("AIM AT A SKATER TO ISSUE A LIVE WARNING!", Color(1.0, 0.78, 0.30))
+		mc.trigger_ref_denied(false)
 		return false
 	if not is_skater_in_rough_play(aimed, skater_list):
 		mc.ref_warn_heat = minf(3.5, mc.ref_warn_heat + 0.45)
-		mc._show_callout("NO ROUGH PLAY TO WARN %s — SAVE WARNINGS FOR BATTLES & INFRACTIONS!" % aimed.display_name.to_upper(), Color(1.0, 0.58, 0.30))
+		mc.trigger_ref_denied(false)
 		return false
 
 	var base_eff := get_ref_warning_effectiveness()
@@ -699,9 +702,11 @@ func try_ref_issue_live_warning(skater_list: Array) -> bool:
 	mc._skater_live_warnings[aimed.player_id] = 28.0
 	mc.ref_stats["warnings_issued"] = int(mc.ref_stats.get("warnings_issued", 0)) + 1
 	if eff < 0.55:
-		mc._show_callout("EMPTY WARNING — PLAYERS IGNORING WARNINGS!", Color(1.0, 0.54, 0.30))
+		mc.push_ref_cue("WEAK WARNING", Color(1.0, 0.54, 0.30))
 	else:
-		mc._show_callout("LIVE CAUTION: %s — PLAY ON!" % aimed.display_name.to_upper(), Color(0.32, 0.96, 0.80))
+		mc.trigger_ref_success_pulse()
+		if mc.hud != null:
+			mc.hud.add_kill_feed_entry("REFEREE", GameConfig.TEAM_REFEREE, aimed.display_name, aimed.team, "WARNING")
 	return true
 
 
@@ -730,8 +735,7 @@ func try_boost_ref_call_confidence() -> bool:
 	mc.ref_stats["boosts_used"] = int(mc.ref_stats.get("boosts_used", 0)) + 1
 	mc._seen_infraction["timer"] = minf(float(mc._seen_infraction.get("max_timer", 3.5)), float(mc._seen_infraction.get("timer", 1.0)) + 0.45)
 	SoundSynth.play_sfx("turbo_channel", -3.0, 1.15)
-	var conf_pct := int(round(get_ref_call_confidence(bool(mc._seen_infraction.get("clean_seen", false)), true) * 100.0))
-	mc._show_callout("CONFIDENCE BOOSTED! (%d%%)" % conf_pct, Color(0.34, 0.96, 1.0))
+	mc.trigger_ref_success_pulse()
 	return true
 
 
@@ -776,7 +780,7 @@ func apply_ref_bad_call(message: String) -> void:
 	notify_ref_authority_delta(-0.12)
 	SoundSynth.play_sfx("bonk", -2.5, 0.72)
 	SoundSynth.play_sfx("crowd_boo", -3.0, randf_range(0.94, 1.04))
-	mc._show_callout(message, Color(1.0, 0.34, 0.28))
+	mc.push_ref_cue(message, Color(1.0, 0.34, 0.28))
 
 
 # ==============================================================================
@@ -865,7 +869,7 @@ func can_ref_initiate_call(ref_idx: int) -> bool:
 func claim_ref_call(ref_idx: int, kind: String, duration: float = 2.4) -> bool:
 	if not can_ref_initiate_call(ref_idx):
 		if ref_idx == mc.local_ref_idx and mc.is_ref_mode:
-			mc._show_callout("PARTNER REF MAKING CALL — STAND BY (NO INTERFERENCE)!", Color(1.0, 0.72, 0.24))
+			mc.trigger_ref_denied(false)
 		return false
 	mc.active_call_ref_idx = ref_idx
 	mc.active_call_kind = kind
@@ -921,7 +925,7 @@ func record_ref_unit_bad_call(ref_idx: int, severity: float = 1.0, apply_meter_d
 		mc.ref_unit_credibility = maxf(0.30, mc.ref_unit_credibility - 0.22 * severity)
 		recompute_ref_unit_rates()
 		if ref_idx != mc.local_ref_idx and mc.is_ref_mode:
-			mc._show_callout("PARTNER REF BAD CALL! UNIT CREDIBILITY AT %d%% (REGEN SLOWED / DECAY ACTIVE)" % int(round(mc.ref_unit_credibility * 100.0)), Color(1.0, 0.46, 0.30))
+			mc.push_ref_cue("PARTNER BAD CALL", Color(1.0, 0.46, 0.30))
 		if NetworkManager.is_online and NetworkManager.is_host:
 			mc._broadcast_event("ref_unit_sync", {"cred": snappedf(mc.ref_unit_credibility, 0.01)})
 

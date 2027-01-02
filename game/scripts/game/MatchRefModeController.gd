@@ -4,10 +4,19 @@ extends RefCounted
 # Player Referee Mode input loop, manual whistle hold/selection, faceoff drop execution, and penalty/ref HUD updates.
 
 var mc
+var _ref_cue_text: String = ""
+var _ref_cue_color: Color = Color(1.0, 0.46, 0.34)
+var _ref_cue_timer: float = 0.0
 
 
 func _init(controller) -> void:
 	mc = controller
+
+
+func push_ref_cue(tag: String, color: Color, duration: float = 1.2) -> void:
+	_ref_cue_text = tag
+	_ref_cue_color = color
+	_ref_cue_timer = duration
 
 
 func step_manual_whistle_hold(delta: float, held: bool, just_pressed: bool = false) -> bool:
@@ -36,7 +45,7 @@ func step_manual_whistle_hold(delta: float, held: bool, just_pressed: bool = fal
 		if mc.referee != null and is_instance_valid(mc.referee):
 			mc.referee.set("whistle_prep_progress", 0.0)
 		if just_pressed:
-			mc._show_callout("PARTNER REF MAKING CALL — STAND BY (NO INTERFERENCE)!", Color(1.0, 0.72, 0.24))
+			mc.trigger_ref_denied(false)
 		return false
 
 	if mc.ref_manual_meter < 0.995:
@@ -45,7 +54,7 @@ func step_manual_whistle_hold(delta: float, held: bool, just_pressed: bool = fal
 		if mc.referee != null and is_instance_valid(mc.referee):
 			mc.referee.set("whistle_prep_progress", 0.0)
 		if just_pressed:
-			mc._show_callout("NEED 100% AUTHORITY FOR MANUAL WHISTLE!", Color(1.0, 0.55, 0.30))
+			mc.trigger_ref_denied(true)
 		return false
 
 	if not mc._ref_whistle_holding:
@@ -123,15 +132,13 @@ func finish_manual_whistle_no_penalty(timed_out: bool = false) -> void:
 	mc._notify_ref_authority_delta(-maxf(spent, 0.30))
 	var live_puck_pos: Vector3 = mc.puck.global_position if (mc.puck != null and is_instance_valid(mc.puck)) else mc._manual_whistle_puck_pos
 	mc._enter_live_stoppage_setup("REF MANUAL WHISTLE!", live_puck_pos, mc._pending_faceoff_spot, mc._pending_faceoff_label)
-	if timed_out:
-		mc._show_callout("CALL WINDOW ENDED — RETRIEVE PUCK & SET FACEOFF!", Color(1.0, 0.76, 0.28))
-	else:
-		mc._show_callout("NO PENALTY CALLED — RETRIEVE PUCK & SET FACEOFF!", Color(0.36, 0.94, 1.0))
 
 
 func step_ref_mode_logic(delta: float, skater_list: Array) -> void:
 	if mc._is_paused or mc.phase == mc.Phase.GAME_OVER:
 		return
+	if _ref_cue_timer > 0.0:
+		_ref_cue_timer = maxf(0.0, _ref_cue_timer - delta)
 
 	if mc.phase == mc.Phase.PLAYING:
 		if mc.ref_bad_call_timer > 0.0:
@@ -209,7 +216,7 @@ func step_ref_mode_logic(delta: float, skater_list: Array) -> void:
 				mc.ref_stats["missed_calls"] = int(mc.ref_stats.get("missed_calls", 0)) + 1
 				mc._trigger_stoppage(mc._ref_stoppage_reason, mc._ref_stoppage_pos)
 				mc._notify_ref_authority_delta(-0.08)
-				mc._show_callout("MISSED STOPPAGE — AUTO-WHISTLE", Color(1.0, 0.56, 0.28))
+				mc.push_ref_cue("AUTO-WHISTLE", Color(1.0, 0.56, 0.28))
 
 	# Update individual + shared unit Authority regen & decay (halved base regen in 2-Ref 5v5 mode!)
 	mc.step_two_ref_authority(delta, skater_list)
@@ -219,21 +226,17 @@ func step_ref_mode_logic(delta: float, skater_list: Array) -> void:
 		if Input.is_action_just_pressed("free_stick"):
 			mc.referee.call("trigger_fakeout")
 			# AI centermen near the dot can visibly flinch / bite on the ref's fakeout!
-			var bit_any := false
 			for c_skater in [mc._faceoff_blue_center, mc._faceoff_coral_center]:
 				if c_skater != null and is_instance_valid(c_skater) and c_skater.is_bot and randf() < 0.72:
 					if c_skater.stick != null:
 						c_skater.stick.set("_swing_anim", 0.65)
 					if c_skater.avatar != null:
 						c_skater.avatar.trigger_squash(Vector3(1.18, 0.84, 1.18))
-					bit_any = true
-			if bit_any:
-				mc._show_callout("FAKEOUT! CENTERMAN FLINCHED!", Color(0.55, 0.94, 1.0))
 		if mc._ref_drop_elapsed >= mc.REF_DROP_MIN_HOLD and (Input.is_action_just_pressed("shoot") or Input.is_action_just_pressed("aim_high") or mc._vr_ref_trig_just):
 			begin_faceoff_drop(true)
 			mc.ref_stats["good_calls"] = int(mc.ref_stats.get("good_calls", 0)) + 1
 			mc._add_ref_authority(0.12)
-			mc._show_callout("CLEAN PUCK DROP!", Color(0.32, 0.94, 0.72))
+			mc.trigger_ref_success_pulse()
 			return
 
 	# While the Manual Penalty Wheel is open: steer with mouse/stick/[1-6] and confirm or cancel cleanly!
@@ -247,7 +250,6 @@ func step_ref_mode_logic(delta: float, skater_list: Array) -> void:
 			# Opened via LMB during post-whistle player selection: LMB confirms, RMB cancels so ref can pick a different player!
 			if Input.is_action_just_pressed("free_stick"):
 				mc.close_manual_penalty_wheel()
-				mc._show_callout("WHEEL CANCELLED — AIM AT ANOTHER PLAYER!", Color(0.55, 0.94, 1.0))
 			elif Input.is_action_just_pressed("shoot") or mc._vr_ref_trig_just:
 				mc.confirm_manual_penalty_wheel()
 		else:
@@ -279,12 +281,12 @@ func step_ref_mode_logic(delta: float, skater_list: Array) -> void:
 	if mc.phase == mc.Phase.PLAYING and not mc._seen_infraction.is_empty() and (Input.is_action_just_pressed("dash") or mc._vr_ref_grip_just):
 		if not bool(mc._seen_infraction.get("boosted", false)):
 			if not mc.try_boost_ref_call_confidence():
-				mc._show_callout("NEED %d%% AUTHORITY TO BOOST CALL CONFIDENCE!" % int(round(mc.REF_CONFIDENCE_BOOST_COST * 100.0)), Color(1.0, 0.56, 0.30))
+				mc.trigger_ref_denied(true)
 
 	# 2. LMB / RT -> Call Penalty, Guess on Red Reticle, OR Execute Pending Stoppage (auto-whistle!)
 	if mc.phase == mc.Phase.PLAYING and (Input.is_action_just_pressed("shoot") or mc._vr_ref_trig_just):
 		if not mc.can_ref_initiate_call(mc.local_ref_idx):
-			mc._show_callout("PARTNER REF MAKING CALL — STAND BY (NO INTERFERENCE)!", Color(1.0, 0.72, 0.24))
+			mc.trigger_ref_denied(false)
 			return
 		if not mc._seen_infraction.is_empty():
 			# Holding Boost (Shift) while clicking LMB also channels Confidence Boost automatically!
@@ -307,17 +309,17 @@ func step_ref_mode_logic(delta: float, skater_list: Array) -> void:
 						if not was_collusion:
 							if pen_eff < 0.55:
 								SoundSynth.play_sfx("crowd_boo", -4.5, randf_range(0.95, 1.05))
-								mc._show_callout("WHISTLE-HAPPY: %s — MIX IN WARNINGS!" % inf_type, Color(1.0, 0.72, 0.26))
+								mc.push_ref_cue("WHISTLE-HAPPY", Color(1.0, 0.72, 0.26))
 							else:
-								mc._show_callout("GOOD CALL: %s!" % inf_type, Color(0.28, 0.96, 0.68))
+								mc.trigger_ref_success_pulse()
 				else:
 					mc._seen_infraction.clear()
-					mc._apply_ref_bad_call("CALL WAVED OFF!")
+					mc._apply_ref_bad_call("WAVED OFF")
 			else:
 				# Red unseen reticle: Ref guesses which skater committed the infraction!
 				var guessed := mc.referee.call("get_aimed_skater", skater_list, 30.0) as PlayerController
 				if guessed == null:
-					mc._show_callout("AIM AT A SKATER TO GUESS!", Color(1.0, 0.48, 0.32))
+					mc.trigger_ref_denied(false)
 				elif guessed == off_pc:
 					if randf() <= conf:
 						var was_collusion: bool = mc.is_penalty_collusion_suspect(off_pc.team)
@@ -329,26 +331,26 @@ func step_ref_mode_logic(delta: float, skater_list: Array) -> void:
 							mc.ref_stats["blind_guesses_won"] = int(mc.ref_stats.get("blind_guesses_won", 0)) + 1
 							mc._add_ref_authority(0.28 * pen_eff, not was_collusion)
 							if not was_collusion:
-								mc._show_callout("GREAT GUESS: %s!" % off_pc.display_name.to_upper(), Color(0.28, 0.96, 0.68))
+								mc.trigger_ref_success_pulse()
 					else:
 						mc._seen_infraction.clear()
-						mc._apply_ref_bad_call("SHAKY GUESS WAVED OFF!")
+						mc._apply_ref_bad_call("WAVED OFF")
 				else:
 					mc._seen_infraction.clear()
-					mc._apply_ref_bad_call("BAD CALL — WRONG SKATER!")
+					mc._apply_ref_bad_call("WRONG SKATER")
 			return
 		elif mc._ref_stoppage_pending:
 			# Executing a pending stoppage with LMB automatically blows the whistle & awards authority!
 			mc.ref_stats["good_calls"] = int(mc.ref_stats.get("good_calls", 0)) + 1
 			mc._add_ref_authority(0.25)
 			mc._trigger_stoppage(mc._ref_stoppage_reason, mc._ref_stoppage_pos)
-			mc._show_callout("SHARP WHISTLE!", Color(0.28, 0.96, 0.68))
+			mc.trigger_ref_success_pulse()
 			return
 		else:
 			# Calling a penalty on a skater when no infraction happened is a bad call!
 			var phantom := mc.referee.call("get_aimed_skater", skater_list, 24.0) as PlayerController
 			if phantom != null:
-				mc._apply_ref_bad_call("BAD CALL — NO INFRACTION!")
+				mc._apply_ref_bad_call("NO INFRACTION")
 			return
 
 	# 3. Dedicated Whistle Button (F / RB):
@@ -362,7 +364,7 @@ func step_ref_mode_logic(delta: float, skater_list: Array) -> void:
 		mc.ref_stats["good_calls"] = int(mc.ref_stats.get("good_calls", 0)) + 1
 		mc._add_ref_authority(0.25)
 		mc._trigger_stoppage(mc._ref_stoppage_reason, mc._ref_stoppage_pos)
-		mc._show_callout("SHARP WHISTLE!", Color(0.28, 0.96, 0.68))
+		mc.trigger_ref_success_pulse()
 		return
 	var whistle_btn_held: bool = (mc.phase == mc.Phase.PLAYING) and (not mc._ref_stoppage_pending) and (Input.is_action_pressed("poke_check") or mc._vr_ref_whistle_held)
 	var whistle_btn_just: bool = (mc.phase == mc.Phase.PLAYING) and (not mc._ref_stoppage_pending) and (Input.is_action_just_pressed("poke_check") or mc._vr_ref_whistle_just)
@@ -372,7 +374,7 @@ func step_ref_mode_logic(delta: float, skater_list: Array) -> void:
 	# 4. Hold RMB / LT (free_stick) -> Open Center-Screen Manual Penalty Wheel (55%-95% Authority per penalty!)
 	if mc.phase == mc.Phase.PLAYING and Input.is_action_just_pressed("free_stick"):
 		if mc.ref_manual_meter < mc.MANUAL_PENALTY_MIN_COST - 0.005:
-			mc._show_callout("NEED AT LEAST %d%% AUTHORITY FOR MANUAL PENALTY WHEEL!" % int(round(mc.MANUAL_PENALTY_MIN_COST * 100.0)), Color(1.0, 0.55, 0.30))
+			mc.trigger_ref_denied(true)
 			return
 		var target := mc.referee.call("get_aimed_skater", skater_list, 30.0) as PlayerController
 		mc.open_manual_penalty_wheel(target)
@@ -668,6 +670,9 @@ func update_penalty_and_ref_hud() -> void:
 		target_state["inner_timer_active"] = true
 		target_state["inner_timer_ratio"] = clampf(mc.ref_bad_call_timer / mc.REF_BAD_CALL_SLOW_DURATION, 0.0, 1.0)
 		target_state["inner_timer_color"] = Color(1.0, 0.42, 0.34)
+	if _ref_cue_timer > 0.0 and not _ref_cue_text.is_empty():
+		prompt = _ref_cue_text
+		pcol = _ref_cue_color
 	mc.hud.set_ref_mode_ui(true, mc.ref_manual_meter, prompt, pcol, target_state)
 	var pw_name := ("%s (%s)" % [mc._penalty_wheel_target.display_name, GameConfig.get_team_name(mc._penalty_wheel_target.team)]) if (mc._penalty_wheel_target != null and is_instance_valid(mc._penalty_wheel_target)) else ""
 	mc.hud.set_penalty_wheel_ui(mc._penalty_wheel_open, mc._penalty_wheel_idx, pw_name, mc._penalty_wheel_vec, mc.ref_manual_meter)

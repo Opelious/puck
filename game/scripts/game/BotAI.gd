@@ -323,6 +323,7 @@ func compute_inputs(delta: float, skater: PlayerController, puck: PuckController
 		skater.input_move = Vector2.ZERO
 		skater.input_charging = false
 		skater.input_turbo = false
+		skater.input_crouch = false
 		return
 
 	if _pass_request_timer > 0.0:
@@ -352,6 +353,7 @@ func compute_inputs(delta: float, skater: PlayerController, puck: PuckController
 		skater.input_turbo = false
 		skater.input_dash = false
 		skater.input_poke = false
+		skater.input_crouch = false
 	elif skater.in_stoppage_setup:
 		# Fill the open faceoff position smoothly with obstacle avoidance, forward skating & clean hockey stops!
 		var d_slot := Vector2(skater.faceoff_setup_target.x - skater.global_position.x, skater.faceoff_setup_target.z - skater.global_position.z).length()
@@ -362,7 +364,9 @@ func compute_inputs(delta: float, skater: PlayerController, puck: PuckController
 		skater.input_release_shot = false
 		skater.input_dash = false
 		skater.input_poke = false
+		skater.input_crouch = false
 		skater.input_drop_pass = false
+		skater.input_crouch = false
 		skater.input_goalie_dive = false
 		skater.input_cover_puck = false
 	elif skater.in_goal_celebration:
@@ -574,6 +578,7 @@ func _run_goal_celebration_ai(delta: float, skater: PlayerController, all_skater
 	skater.input_dash = false
 	skater.input_poke = false
 	skater.input_drop_pass = false
+	skater.input_crouch = false
 	skater.input_goalie_dive = false
 	skater.input_cover_puck = false
 	skater.input_turbo = false
@@ -647,6 +652,11 @@ func _run_goalie_ai(delta: float, skater: PlayerController, puck: PuckController
 	if puck_dist_to_goal < 10.5 and puck_vel_toward > float(gprof["dive_vel"]) and lateral_gap > float(gprof["dive_gap"]) and skater.goalie_dive_timer <= 0.0:
 		skater.input_goalie_dive = true
 
+	# Butterfly Crouch: drop stick & pads on the ice against close low shots when square to the puck!
+	var bfly_min_stam := 0.58 if goalie_style == GoalieStyle.STAY_AT_HOME else 0.85
+	var low_threat := puck_dist_to_goal < (10.5 if goalie_style == GoalieStyle.STAY_AT_HOME else 8.2) and puck.global_position.y < 0.65 and (puck_vel_toward > 4.2 or puck_dist_to_goal < 5.0)
+	skater.input_crouch = low_threat and lateral_gap < 1.15 and skater.stamina > bfly_min_stam and skater.goalie_dive_timer <= 0.0 and not skater.input_goalie_dive
+
 	# Cover loose puck in the crease if pressured by an opposing attacker (after rebound grace!), otherwise clear it!
 	var dist_puck := Vector2(puck.global_position.x - skater.global_position.x, puck.global_position.z - skater.global_position.z).length()
 	var puck_spd := puck.linear_velocity.length()
@@ -674,6 +684,7 @@ func _run_goalie_ai(delta: float, skater: PlayerController, puck: PuckController
 
 func _run_skater_ai(delta: float, skater: PlayerController, puck: PuckController, all_skaters: Array, skill: float) -> void:
 	var prof := get_profile()
+	skater.input_crouch = false
 	var base_throttle := float(prof["throttle"])
 	var check_freq := float(prof["check_freq"])
 	var check_range_bonus := float(prof["check_range_bonus"])
@@ -955,6 +966,11 @@ func _run_skater_ai(delta: float, skater: PlayerController, puck: PuckController
 		_steer_toward(delta, skater, support_pos, puck_pos, base_throttle * 0.94, all_skaters, sup_dist > 5.8, true)
 		skater.input_charging = false
 		_shot_charge_timer = 0.0
+		# Defensive slot lane-block: crouch stick-on-ice when planted in own slot facing an opposing threat!
+		if not team_has_puck and (stay_at_home or defend_bias >= 0.60) and sup_dist < 2.2 and skater.stamina > 0.90:
+			var puck_own_dist := absf(puck_pos.z - defend_goal_z)
+			if puck_own_dist < 14.5 and puck_pos.y < 0.65 and dist_to_puck < 9.5 and (puck_carrier_opp != null or puck.linear_velocity.length() > 5.5):
+				skater.input_crouch = true
 
 
 func _find_open_teammate(skater: PlayerController, all_skaters: Array, attack_sign: float, urgent: bool, min_gain: float = 3.5) -> PlayerController:

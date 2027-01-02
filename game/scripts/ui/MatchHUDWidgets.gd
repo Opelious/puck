@@ -25,6 +25,17 @@ class AimReticle extends Control:
 	var _inner_timer_color: Color = Color(0.45, 0.94, 1.0)
 	var _whistle_hold: float = 0.0
 	var _spin_angle: float = 0.0
+	var _pulse_timer: float = 0.0
+	var _pulse_duration: float = 0.34
+	var _pulse_color: Color = Color(1.0, 0.86, 0.24)
+	var _pulse_kind: String = ""
+
+	func trigger_action_pulse(color: Color, kind: String = "success") -> void:
+		_pulse_color = color
+		_pulse_kind = kind
+		_pulse_duration = 0.42 if kind == "perfect" else (0.30 if kind == "wild" or kind == "denied" else 0.34)
+		_pulse_timer = _pulse_duration
+		queue_redraw()
 
 	func set_aim_high(enabled: bool) -> void:
 		if _aim_high != enabled:
@@ -68,10 +79,53 @@ class AimReticle extends Control:
 			queue_redraw()
 
 	func _process(delta: float) -> void:
+		var dirty := false
 		if _ref_call_active:
 			var speed := 5.6 if _ref_call_kind == "blind_guess" else 3.4
 			_spin_angle = fmod(_spin_angle + delta * speed, TAU)
+			dirty = true
+		if _pulse_timer > 0.0:
+			_pulse_timer = maxf(0.0, _pulse_timer - delta)
+			dirty = true
+		if dirty:
 			queue_redraw()
+
+	func _draw_action_pulse(c: Vector2) -> void:
+		if _pulse_timer <= 0.001 or _pulse_duration <= 0.001:
+			return
+		var t := 1.0 - clampf(_pulse_timer / _pulse_duration, 0.0, 1.0)
+		var alpha := clampf((1.0 - t) * (1.0 - t * 0.35), 0.0, 1.0)
+		var col := Color(_pulse_color.r, _pulse_color.g, _pulse_color.b, alpha * 0.95)
+		var outline := Color(0.05, 0.10, 0.18, alpha * 0.72)
+		if _pulse_kind == "perfect":
+			var r_outer := lerpf(10.0, 34.0, t)
+			var r_inner := lerpf(6.0, 22.0, t)
+			draw_arc(c, r_outer, 0.0, TAU, 36, outline, 4.4, true)
+			draw_arc(c, r_outer, 0.0, TAU, 36, col, 2.4, true)
+			draw_arc(c, r_inner, 0.0, TAU, 28, Color(1.0, 0.96, 0.65, alpha * 0.75), 1.8, true)
+			for i in range(4):
+				var ang := float(i) * (PI * 0.5) + PI * 0.25
+				var dir := Vector2(cos(ang), sin(ang))
+				draw_line(c + dir * (r_outer - 3.0), c + dir * (r_outer + 7.5), outline, 3.8, true)
+				draw_line(c + dir * (r_outer - 2.5), c + dir * (r_outer + 7.0), col, 2.0, true)
+		elif _pulse_kind == "wild" or _pulse_kind == "denied":
+			var r_err := lerpf(13.0, 24.0, t)
+			var jitter := Vector2(sin(t * 34.0) * (1.0 - t) * 3.2, 0.0)
+			var ce := c + jitter
+			draw_arc(ce, r_err, 0.0, TAU, 28, outline, 4.0, true)
+			draw_arc(ce, r_err, 0.0, TAU, 28, col, 2.2, true)
+			for i in range(4):
+				var ang := float(i) * (PI * 0.5) + PI * 0.25
+				var dir := Vector2(cos(ang), sin(ang))
+				draw_line(ce + dir * 6.0, ce + dir * 13.0, col, 2.0, true)
+		elif _pulse_kind == "pass":
+			var r_p := lerpf(9.0, 24.0, t)
+			draw_arc(c, r_p, 0.0, TAU, 32, outline, 3.8, true)
+			draw_arc(c, r_p, 0.0, TAU, 32, col, 2.1, true)
+		else:
+			var r_s := lerpf(11.0, 29.0, t)
+			draw_arc(c, r_s, 0.0, TAU, 32, outline, 4.0, true)
+			draw_arc(c, r_s, 0.0, TAU, 32, col, 2.3, true)
 
 	func _get_ref_target_color() -> Color:
 		if _ref_call_kind == "blind_guess":
@@ -86,6 +140,7 @@ class AimReticle extends Control:
 
 	func _draw() -> void:
 		var c := size * 0.5
+		_draw_action_pulse(c)
 		if _whistle_hold > 0.005:
 			# Closing radial wheel shrinking smoothly around the reticle while holding F to blow manual whistle!
 			var h := clampf(_whistle_hold, 0.0, 1.0)

@@ -39,12 +39,19 @@ const TEAM_NAMES := [
 ]
 
 const AVATAR_ACCESSORY_PALETTE := [
-	Color(1.0, 0.88, 0.28),
-	Color(0.32, 0.92, 0.68),
-	Color(0.78, 0.56, 1.0),
-	Color(1.0, 0.62, 0.26),
-	Color(0.36, 0.94, 0.98),
-	Color(1.0, 0.56, 0.88),
+	Color(1.0, 0.88, 0.28),  # 0: Gold
+	Color(0.32, 0.92, 0.68), # 1: Mint
+	Color(0.78, 0.56, 1.0),  # 2: Lavender
+	Color(1.0, 0.62, 0.26),  # 3: Tangerine
+	Color(0.36, 0.94, 0.98), # 4: Cyan
+	Color(1.0, 0.56, 0.88),  # 5: Pink
+	Color(0.14, 0.17, 0.24), # 6: Obsidian
+	Color(0.96, 0.98, 1.0),  # 7: Snow White
+	Color(-1.0, -1.0, -1.0), # 8: Team Match (resolves to team color!)
+]
+
+const HELMET_COLOR_NAMES := [
+	"Gold", "Mint", "Lavender", "Tangerine", "Cyan", "Pink", "Obsidian", "Snow White", "Team Match"
 ]
 
 const STICK_TAPE_COLORS := [
@@ -54,9 +61,94 @@ const STICK_TAPE_COLORS := [
 	{"name": "Gold", "color": Color(1.0, 0.84, 0.22)},
 	{"name": "Coral", "color": Color(1.0, 0.42, 0.54)},
 	{"name": "Mint", "color": Color(0.28, 0.92, 0.66)},
+	{"name": "Magenta", "color": Color(0.96, 0.30, 0.84)},
+	{"name": "Neon Lime", "color": Color(0.64, 1.0, 0.22)},
 ]
 
-const ACCESSORY_STYLES := ["Classic", "Visor", "Gold Visor", "Beanie"]
+const ACCESSORY_STYLES := [
+	"Classic",
+	"Clear Visor",
+	"Gold Visor",
+	"Beanie",
+	"Crimson Visor",
+	"Pro Cage",
+	"Retro Headband",
+	"Champion Crown",
+]
+
+const EYE_STYLES := [
+	"Classic",
+	"Determined",
+	"Happy",
+	"Cool Shades",
+	"Starry",
+]
+
+const BODY_BUILD_STYLES := [
+	{"name": "Lean", "width": 0.92},
+	{"name": "Standard", "width": 1.00},
+	{"name": "Broad", "width": 1.12},
+]
+
+const STICK_SHAFT_STYLES := [
+	{"name": "Carbon Dark", "color": Color(0.18, 0.24, 0.36)},
+	{"name": "Classic Wood", "color": Color(0.76, 0.56, 0.32)},
+	{"name": "Pro White", "color": Color(0.94, 0.96, 0.99)},
+	{"name": "Team Match", "color": Color(-1.0, -1.0, -1.0)},
+	{"name": "Gold Chrome", "color": Color(0.98, 0.80, 0.24)},
+]
+
+const GLOVE_STYLES := [
+	{"name": "Team Color", "color": Color(-1.0, -1.0, -1.0)},
+	{"name": "Pro Black", "color": Color(0.14, 0.17, 0.24)},
+	{"name": "Classic White", "color": Color(0.96, 0.97, 1.0)},
+	{"name": "Gold Trim", "color": Color(0.98, 0.82, 0.26)},
+]
+
+const SKATE_ACCENT_COLORS := [
+	{"name": "Ice Chrome", "color": Color(0.84, 0.92, 1.0)},
+	{"name": "Gold", "color": Color(1.0, 0.84, 0.24)},
+	{"name": "Cyan", "color": Color(0.24, 0.92, 1.0)},
+	{"name": "Coral", "color": Color(1.0, 0.42, 0.56)},
+	{"name": "Mint", "color": Color(0.28, 0.92, 0.66)},
+	{"name": "Obsidian", "color": Color(0.18, 0.22, 0.30)},
+]
+
+const GOALIE_PAD_STYLES := [
+	{"name": "Classic White", "color": Color(0.97, 0.98, 1.0)},
+	{"name": "Team Primary", "color": Color(-1.0, -1.0, -1.0)},
+	{"name": "Team Accent", "color": Color(-2.0, -2.0, -2.0)},
+	{"name": "Midnight Black", "color": Color(0.14, 0.17, 0.24)},
+	{"name": "Vintage Tan", "color": Color(0.76, 0.54, 0.30)},
+]
+
+const GOALIE_MASK_STYLES := [
+	{"name": "Classic White", "color": Color(1.0, 0.96, 0.98)},
+	{"name": "Helmet Match", "color": Color(-3.0, -3.0, -3.0)},
+	{"name": "Team Primary", "color": Color(-1.0, -1.0, -1.0)},
+	{"name": "Obsidian", "color": Color(0.14, 0.17, 0.24)},
+	{"name": "Gold", "color": Color(1.0, 0.84, 0.24)},
+]
+
+const REF_HELMET_STYLES := [
+	"Classic Black",
+	"Clear Visor",
+	"Tinted Visor",
+	"Retro Cap",
+]
+
+const REF_ARMBAND_COLORS := [
+	{"name": "Classic Orange", "color": Color(1.0, 0.42, 0.12)},
+	{"name": "Gold", "color": Color(1.0, 0.82, 0.20)},
+	{"name": "Crimson", "color": Color(0.92, 0.20, 0.28)},
+	{"name": "Ice Cyan", "color": Color(0.22, 0.88, 1.0)},
+]
+
+const REF_WHISTLE_STYLES := [
+	{"name": "Silver Chrome", "color": Color(0.84, 0.88, 0.94)},
+	{"name": "Gold Brass", "color": Color(1.0, 0.82, 0.26)},
+	{"name": "Matte Black", "color": Color(0.16, 0.18, 0.24)},
+]
 
 const REF_BOT_BEHAVIORS := {
 	"balanced": {
@@ -183,8 +275,16 @@ var controller_vibration: bool = true
 var using_controller: bool = false
 var active_joy_device: int = -1
 var controller_family: String = "xbox" # "xbox", "playstation", "nintendo", "steam"
+var _joy_axis_prev: Dictionary = {} # "dev:axis" -> float (filters static/stuck virtual axes from hijacking KBM mode)
 var fov: float = 82.0
 var master_volume: float = 0.85
+var voice_enabled: bool = true
+var voice_volume: float = 0.90 # 0.0..1.5
+var voice_mode: String = "ptt" # "ptt" or "open"
+var voice_team_only: bool = false # false = All Proximity (teammate clarity in live play), true = Team Chat Only
+var voice_mic_muted: bool = false
+var voice_vad_threshold: float = 0.025 # 0.005..0.15
+var voice_input_device: String = "Default"
 var third_person_camera: bool = false
 var fullscreen_pref: bool = true
 var vsync_enabled: bool = true
@@ -193,9 +293,19 @@ var graphics_render_scale: float = 1.0 # 0.70..1.00
 var graphics_shadows: int = 2 # 0=Low, 1=Medium, 2=High
 var jersey_number: int = 19
 var helmet_color_index: int = 0
-var accessory_style: int = 1 # 0=Classic, 1=Visor, 2=Gold Visor, 3=Beanie
+var accessory_style: int = 1 # 0..7 (ACCESSORY_STYLES)
+var eye_style: int = 0 # 0..4 (EYE_STYLES)
+var body_build: int = 1 # 0=Lean, 1=Standard, 2=Broad
 var stick_tape_index: int = 2
+var stick_shaft_style: int = 0
+var glove_style: int = 0
+var skate_accent_index: int = 0
 var left_handed: bool = false
+var goalie_pad_style: int = 0
+var goalie_mask_style: int = 0
+var ref_helmet_style: int = 0
+var ref_armband_index: int = 0
+var ref_whistle_style: int = 0
 var vr_snap_turn: bool = true
 var vr_turn_mode: String = "snap" # "snap", "smooth", "off"
 var vr_snap_angle: float = 35.0
@@ -315,6 +425,8 @@ func apply_display_graphics_settings() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
 		save_settings()
+	elif what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		release_held_actions()
 
 
 func record_match_result(won: bool, player_row: Dictionary, ref_report: Dictionary = {}) -> void:
@@ -348,6 +460,13 @@ func save_settings(path: String = SETTINGS_PATH) -> Error:
 	cf.set_value("controls", "controller_vibration", controller_vibration)
 	cf.set_value("video_audio", "fov", fov)
 	cf.set_value("video_audio", "master_volume", master_volume)
+	cf.set_value("voice", "enabled", voice_enabled)
+	cf.set_value("voice", "volume", voice_volume)
+	cf.set_value("voice", "mode", voice_mode)
+	cf.set_value("voice", "team_only", voice_team_only)
+	cf.set_value("voice", "mic_muted", voice_mic_muted)
+	cf.set_value("voice", "vad_threshold", voice_vad_threshold)
+	cf.set_value("voice", "input_device", voice_input_device)
 	cf.set_value("video_audio", "third_person_camera", third_person_camera)
 	cf.set_value("video_audio", "fullscreen", fullscreen_pref)
 	cf.set_value("video_audio", "vsync", vsync_enabled)
@@ -357,8 +476,18 @@ func save_settings(path: String = SETTINGS_PATH) -> Error:
 	cf.set_value("customization", "jersey_number", jersey_number)
 	cf.set_value("customization", "helmet_color_index", helmet_color_index)
 	cf.set_value("customization", "accessory_style", accessory_style)
+	cf.set_value("customization", "eye_style", eye_style)
+	cf.set_value("customization", "body_build", body_build)
 	cf.set_value("customization", "stick_tape_index", stick_tape_index)
+	cf.set_value("customization", "stick_shaft_style", stick_shaft_style)
+	cf.set_value("customization", "glove_style", glove_style)
+	cf.set_value("customization", "skate_accent_index", skate_accent_index)
 	cf.set_value("customization", "left_handed", left_handed)
+	cf.set_value("customization", "goalie_pad_style", goalie_pad_style)
+	cf.set_value("customization", "goalie_mask_style", goalie_mask_style)
+	cf.set_value("customization", "ref_helmet_style", ref_helmet_style)
+	cf.set_value("customization", "ref_armband_index", ref_armband_index)
+	cf.set_value("customization", "ref_whistle_style", ref_whistle_style)
 	cf.set_value("vr", "snap_turn", vr_turn_mode == "snap")
 	cf.set_value("vr", "turn_mode", vr_turn_mode)
 	cf.set_value("vr", "snap_angle", vr_snap_angle)
@@ -418,6 +547,15 @@ func load_settings(path: String = SETTINGS_PATH) -> bool:
 	controller_vibration = bool(cf.get_value("controls", "controller_vibration", controller_vibration))
 	fov = clampf(float(cf.get_value("video_audio", "fov", fov)), 65.0, 110.0)
 	master_volume = clampf(float(cf.get_value("video_audio", "master_volume", master_volume)), 0.0, 1.0)
+	voice_enabled = bool(cf.get_value("voice", "enabled", voice_enabled))
+	voice_volume = clampf(float(cf.get_value("voice", "volume", voice_volume)), 0.0, 1.5)
+	voice_mode = str(cf.get_value("voice", "mode", voice_mode))
+	if not (voice_mode in ["ptt", "open"]):
+		voice_mode = "ptt"
+	voice_team_only = bool(cf.get_value("voice", "team_only", voice_team_only))
+	voice_mic_muted = bool(cf.get_value("voice", "mic_muted", voice_mic_muted))
+	voice_vad_threshold = clampf(float(cf.get_value("voice", "vad_threshold", voice_vad_threshold)), 0.005, 0.15)
+	voice_input_device = str(cf.get_value("voice", "input_device", voice_input_device))
 	third_person_camera = bool(cf.get_value("video_audio", "third_person_camera", third_person_camera))
 	fullscreen_pref = bool(cf.get_value("video_audio", "fullscreen", true))
 	vsync_enabled = bool(cf.get_value("video_audio", "vsync", true))
@@ -427,8 +565,18 @@ func load_settings(path: String = SETTINGS_PATH) -> bool:
 	jersey_number = clampi(int(cf.get_value("customization", "jersey_number", jersey_number)), 1, 99)
 	helmet_color_index = clampi(int(cf.get_value("customization", "helmet_color_index", helmet_color_index)), 0, AVATAR_ACCESSORY_PALETTE.size() - 1)
 	accessory_style = clampi(int(cf.get_value("customization", "accessory_style", accessory_style)), 0, ACCESSORY_STYLES.size() - 1)
+	eye_style = clampi(int(cf.get_value("customization", "eye_style", eye_style)), 0, EYE_STYLES.size() - 1)
+	body_build = clampi(int(cf.get_value("customization", "body_build", body_build)), 0, BODY_BUILD_STYLES.size() - 1)
 	stick_tape_index = clampi(int(cf.get_value("customization", "stick_tape_index", stick_tape_index)), 0, STICK_TAPE_COLORS.size() - 1)
+	stick_shaft_style = clampi(int(cf.get_value("customization", "stick_shaft_style", stick_shaft_style)), 0, STICK_SHAFT_STYLES.size() - 1)
+	glove_style = clampi(int(cf.get_value("customization", "glove_style", glove_style)), 0, GLOVE_STYLES.size() - 1)
+	skate_accent_index = clampi(int(cf.get_value("customization", "skate_accent_index", skate_accent_index)), 0, SKATE_ACCENT_COLORS.size() - 1)
 	left_handed = bool(cf.get_value("customization", "left_handed", left_handed))
+	goalie_pad_style = clampi(int(cf.get_value("customization", "goalie_pad_style", goalie_pad_style)), 0, GOALIE_PAD_STYLES.size() - 1)
+	goalie_mask_style = clampi(int(cf.get_value("customization", "goalie_mask_style", goalie_mask_style)), 0, GOALIE_MASK_STYLES.size() - 1)
+	ref_helmet_style = clampi(int(cf.get_value("customization", "ref_helmet_style", ref_helmet_style)), 0, REF_HELMET_STYLES.size() - 1)
+	ref_armband_index = clampi(int(cf.get_value("customization", "ref_armband_index", ref_armband_index)), 0, REF_ARMBAND_COLORS.size() - 1)
+	ref_whistle_style = clampi(int(cf.get_value("customization", "ref_whistle_style", ref_whistle_style)), 0, REF_WHISTLE_STYLES.size() - 1)
 	vr_turn_mode = str(cf.get_value("vr", "turn_mode", "snap" if bool(cf.get_value("vr", "snap_turn", true)) else "smooth"))
 	if not (vr_turn_mode in ["snap", "smooth", "off"]):
 		vr_turn_mode = "snap"
@@ -636,7 +784,13 @@ func _input(event: InputEvent) -> void:
 			_on_joy_input_activity(jb.device)
 	elif event is InputEventJoypadMotion:
 		var jm := event as InputEventJoypadMotion
-		if absf(jm.axis_value) > maxf(0.28, controller_deadzone + 0.10):
+		var axis_key := "%d:%d" % [jm.device, int(jm.axis)]
+		var prev_val := float(_joy_axis_prev.get(axis_key, 0.0))
+		var had_prev := _joy_axis_prev.has(axis_key)
+		_joy_axis_prev[axis_key] = jm.axis_value
+		var thresh := maxf(0.28, controller_deadzone + 0.10)
+		var moved_meaningfully := (not had_prev and absf(jm.axis_value) < 0.95) or absf(jm.axis_value - prev_val) > 0.04
+		if absf(jm.axis_value) > thresh and moved_meaningfully:
 			_on_joy_input_activity(jm.device)
 	elif event is InputEventKey:
 		if DisplayServer.get_name() != "headless" and not DisplayServer.window_is_focused():
@@ -769,6 +923,7 @@ func get_glyph(control_id: String, force_controller: bool = false, family_overri
 			"aim_high": return "Space"
 			"aim_high_alt": return "Space / E"
 			"poke_check": return "F"
+			"crouch": return "Ctrl / C"
 			"dash": return "Shift"
 			"call_pass": return "R"
 			"drop_pass": return "Q"
@@ -796,6 +951,8 @@ func get_glyph(control_id: String, force_controller: bool = false, family_overri
 			"ref_no_pen": return "F / Space"
 			"ref_wheel": return "Hold RMB"
 			"ref_wheel_open": return "LMB / Hold RMB"
+			"voice_ptt": return "T"
+			"voice_mute": return "M"
 			_: return control_id.to_upper()
 
 	var fam := family_override if not family_override.is_empty() else controller_family
@@ -808,6 +965,7 @@ func get_glyph(control_id: String, force_controller: bool = false, family_overri
 				"free_stick": return "L2"
 				"aim_high", "aim_high_alt": return "L1"
 				"poke_check": return "R1 / □"
+				"crouch": return "○"
 				"dash": return "L3 / ✕"
 				"call_pass", "drop_pass", "warn": return "△"
 				"toggle_camera": return "R3"
@@ -851,6 +1009,7 @@ func get_glyph(control_id: String, force_controller: bool = false, family_overri
 				"free_stick": return "ZL"
 				"aim_high", "aim_high_alt": return "L"
 				"poke_check": return "R / Y"
+				"crouch": return "A"
 				"dash": return "L3 / B"
 				"call_pass", "drop_pass", "warn": return "X"
 				"toggle_camera": return "R3"
@@ -894,6 +1053,7 @@ func get_glyph(control_id: String, force_controller: bool = false, family_overri
 				"free_stick": return "L2"
 				"aim_high", "aim_high_alt": return "L1"
 				"poke_check": return "R1 / X"
+				"crouch": return "B"
 				"dash": return "L3 / A"
 				"call_pass", "drop_pass", "warn": return "Y"
 				"toggle_camera": return "R3"
@@ -938,6 +1098,7 @@ func get_glyph(control_id: String, force_controller: bool = false, family_overri
 				"free_stick": return "LT"
 				"aim_high", "aim_high_alt": return "LB"
 				"poke_check": return "RB / X"
+				"crouch": return "B"
 				"dash": return "L3 / A"
 				"call_pass", "drop_pass", "warn": return "Y"
 				"toggle_camera": return "R3"
@@ -1025,6 +1186,76 @@ func rumble(weak: float, strong: float, duration: float) -> void:
 	Input.start_joy_vibration(dev, clampf(weak, 0.0, 1.0), clampf(strong, 0.0, 1.0), duration)
 
 
+const HELD_GAMEPLAY_ACTIONS: Array[StringName] = [
+	&"move_forward", &"move_back", &"move_left", &"move_right",
+	&"dash", &"shoot", &"free_stick", &"aim_high", &"poke_check",
+	&"crouch", &"drop_pass", &"call_pass",
+]
+
+
+func is_gameplay_input_focused() -> bool:
+	return DisplayServer.get_name() == "headless" or DisplayServer.window_is_focused()
+
+
+func release_held_actions() -> void:
+	for act in HELD_GAMEPLAY_ACTIONS:
+		if InputMap.has_action(act) and Input.is_action_pressed(act):
+			Input.action_release(act)
+
+
+func _is_action_key_physically_pressed(action: StringName) -> bool:
+	if not InputMap.has_action(action):
+		return false
+	for ev in InputMap.action_get_events(action):
+		if ev is InputEventKey:
+			var ek := ev as InputEventKey
+			if ek.physical_keycode != KEY_NONE and Input.is_physical_key_pressed(ek.physical_keycode):
+				return true
+			if ek.keycode != KEY_NONE and Input.is_key_pressed(ek.keycode):
+				return true
+	return false
+
+
+func compute_movement_input(is_ctrl: bool, kb_move: Vector2, joy_raw: Vector2, deadzone: float = -1.0) -> Vector2:
+	# Strictly isolate keyboard movement from joypad/virtual-gamepad axes when in KBM mode,
+	# and apply a clean radial deadzone to the active controller's left stick in controller mode!
+	if not is_ctrl:
+		return kb_move.normalized() if kb_move.length() > 1.0 else kb_move
+	var dz := clampf(deadzone if deadzone >= 0.0 else controller_deadzone, 0.05, 0.35)
+	var mag := joy_raw.length()
+	if mag > dz:
+		var norm := clampf((mag - dz) / maxf(0.05, 1.0 - dz), 0.0, 1.0)
+		return (joy_raw / mag) * norm
+	return kb_move.normalized() if kb_move.length() > 1.0 else kb_move
+
+
+func get_movement_input() -> Vector2:
+	var is_headless := DisplayServer.get_name() == "headless"
+	if not is_headless and not DisplayServer.window_is_focused():
+		return Vector2.ZERO
+	var kb_move := Vector2.ZERO
+	if is_headless:
+		kb_move = Vector2(
+			Input.get_action_strength("move_right") - Input.get_action_strength("move_left"),
+			Input.get_action_strength("move_back") - Input.get_action_strength("move_forward")
+		)
+	else:
+		var r := 1.0 if _is_action_key_physically_pressed(&"move_right") else 0.0
+		var l := 1.0 if _is_action_key_physically_pressed(&"move_left") else 0.0
+		var b := 1.0 if _is_action_key_physically_pressed(&"move_back") else 0.0
+		var f := 1.0 if _is_action_key_physically_pressed(&"move_forward") else 0.0
+		kb_move = Vector2(r - l, b - f)
+	var joy_raw := Vector2.ZERO
+	if using_controller:
+		var dev := get_active_joy_device()
+		if dev >= 0:
+			joy_raw = Vector2(
+				Input.get_joy_axis(dev, JOY_AXIS_LEFT_X),
+				Input.get_joy_axis(dev, JOY_AXIS_LEFT_Y)
+			)
+	return compute_movement_input(using_controller, kb_move, joy_raw, controller_deadzone)
+
+
 func apply_controller_deadzone() -> void:
 	var dz := clampf(controller_deadzone, 0.05, 0.35)
 	for act in [&"move_left", &"move_right", &"move_forward", &"move_back"]:
@@ -1070,8 +1301,17 @@ func _setup_controller_input_map() -> void:
 	_ensure_key_action("aim_high", KEY_E)
 	_ensure_joy_button("aim_high", JOY_BUTTON_LEFT_SHOULDER)
 
+	# Crouch / Stick-on-Ice / Goalie Butterfly (Ctrl / C on keyboard, B/○/A on controller)
+	_ensure_key_action("crouch", KEY_CTRL)
+	_ensure_key_action("crouch", KEY_C)
+	_ensure_joy_button("crouch", JOY_BUTTON_B)
+
 	# Drop Pass (Q on keyboard; R / Y/△/X also drop-passes when carrying the puck)
 	_ensure_key_action("drop_pass", KEY_Q)
+
+	# Proximity Voice Chat (T = Push-to-Talk, M = Mute Mic Toggle)
+	_ensure_key_action("voice_ptt", KEY_T)
+	_ensure_key_action("voice_mute", KEY_M)
 
 	# Bumpers, Stick Clicks, Face Buttons
 	_ensure_joy_button("dash", JOY_BUTTON_LEFT_STICK)
@@ -1150,6 +1390,118 @@ func get_team_name(team: int) -> String:
 	if team >= 0 and team < TEAM_NAMES.size():
 		return TEAM_NAMES[team]
 	return "TEAM"
+
+
+func resolve_helmet_color(color_idx: int, team: int) -> Color:
+	var idx := posmod(color_idx, AVATAR_ACCESSORY_PALETTE.size())
+	var col: Color = AVATAR_ACCESSORY_PALETTE[idx]
+	if col.r < 0.0:
+		return get_team_color(team)
+	return col
+
+
+func resolve_goalie_mask_color(mask_style: int, helmet_idx: int, team: int) -> Color:
+	var idx := clampi(mask_style, 0, GOALIE_MASK_STYLES.size() - 1)
+	var col: Color = GOALIE_MASK_STYLES[idx]["color"]
+	if col.r <= -2.5:
+		return resolve_helmet_color(helmet_idx, team)
+	if col.r <= -0.5:
+		return get_team_color(team)
+	return col
+
+
+func resolve_goalie_pad_color(pad_style: int, team: int) -> Color:
+	var idx := clampi(pad_style, 0, GOALIE_PAD_STYLES.size() - 1)
+	var col: Color = GOALIE_PAD_STYLES[idx]["color"]
+	if col.r <= -1.5:
+		return get_team_accent(team)
+	if col.r <= -0.5:
+		return get_team_color(team)
+	return col
+
+
+func get_local_appearance_dict() -> Dictionary:
+	return {
+		"jn": clampi(jersey_number, 1, 99),
+		"hc": clampi(helmet_color_index, 0, AVATAR_ACCESSORY_PALETTE.size() - 1),
+		"ac": clampi(accessory_style, 0, ACCESSORY_STYLES.size() - 1),
+		"ey": clampi(eye_style, 0, EYE_STYLES.size() - 1),
+		"bd": clampi(body_build, 0, BODY_BUILD_STYLES.size() - 1),
+		"tp": clampi(stick_tape_index, 0, STICK_TAPE_COLORS.size() - 1),
+		"sh": clampi(stick_shaft_style, 0, STICK_SHAFT_STYLES.size() - 1),
+		"gl": clampi(glove_style, 0, GLOVE_STYLES.size() - 1),
+		"sk": clampi(skate_accent_index, 0, SKATE_ACCENT_COLORS.size() - 1),
+		"lh": left_handed,
+		"gp": clampi(goalie_pad_style, 0, GOALIE_PAD_STYLES.size() - 1),
+		"gm": clampi(goalie_mask_style, 0, GOALIE_MASK_STYLES.size() - 1),
+		"rh": clampi(ref_helmet_style, 0, REF_HELMET_STYLES.size() - 1),
+		"ra": clampi(ref_armband_index, 0, REF_ARMBAND_COLORS.size() - 1),
+		"rw": clampi(ref_whistle_style, 0, REF_WHISTLE_STYLES.size() - 1),
+	}
+
+
+func sanitize_appearance_dict(raw: Variant, fallback_color_idx: int = 0) -> Dictionary:
+	var src: Dictionary = raw if typeof(raw) == TYPE_DICTIONARY else {}
+	return {
+		"jn": clampi(int(src.get("jn", 19)), 1, 99),
+		"hc": clampi(int(src.get("hc", fallback_color_idx)), 0, AVATAR_ACCESSORY_PALETTE.size() - 1),
+		"ac": clampi(int(src.get("ac", 1)), 0, ACCESSORY_STYLES.size() - 1),
+		"ey": clampi(int(src.get("ey", 0)), 0, EYE_STYLES.size() - 1),
+		"bd": clampi(int(src.get("bd", 1)), 0, BODY_BUILD_STYLES.size() - 1),
+		"tp": clampi(int(src.get("tp", 2)), 0, STICK_TAPE_COLORS.size() - 1),
+		"sh": clampi(int(src.get("sh", 0)), 0, STICK_SHAFT_STYLES.size() - 1),
+		"gl": clampi(int(src.get("gl", 0)), 0, GLOVE_STYLES.size() - 1),
+		"sk": clampi(int(src.get("sk", 0)), 0, SKATE_ACCENT_COLORS.size() - 1),
+		"lh": bool(src.get("lh", false)),
+		"gp": clampi(int(src.get("gp", 0)), 0, GOALIE_PAD_STYLES.size() - 1),
+		"gm": clampi(int(src.get("gm", 0)), 0, GOALIE_MASK_STYLES.size() - 1),
+		"rh": clampi(int(src.get("rh", 0)), 0, REF_HELMET_STYLES.size() - 1),
+		"ra": clampi(int(src.get("ra", 0)), 0, REF_ARMBAND_COLORS.size() - 1),
+		"rw": clampi(int(src.get("rw", 0)), 0, REF_WHISTLE_STYLES.size() - 1),
+	}
+
+
+func appearance_to_style_opts(raw: Variant, fallback_color_idx: int = 0) -> Dictionary:
+	var app := sanitize_appearance_dict(raw, fallback_color_idx)
+	var bd_idx := int(app["bd"])
+	var tp_idx := int(app["tp"])
+	return {
+		"jersey_num": int(app["jn"]),
+		"helmet_color_index": int(app["hc"]),
+		"accessory": int(app["ac"]),
+		"eye_style": int(app["ey"]),
+		"angry_brows": int(app["ey"]) == 1,
+		"body_width": float(BODY_BUILD_STYLES[bd_idx]["width"]),
+		"tape_color": STICK_TAPE_COLORS[tp_idx]["color"],
+		"stick_shaft_style": int(app["sh"]),
+		"glove_style": int(app["gl"]),
+		"skate_accent_index": int(app["sk"]),
+		"left_handed": bool(app["lh"]),
+		"goalie_pad_style": int(app["gp"]),
+		"goalie_mask_style": int(app["gm"]),
+		"ref_helmet_style": int(app["rh"]),
+		"ref_armband_index": int(app["ra"]),
+		"ref_whistle_style": int(app["rw"]),
+	}
+
+
+func reset_customization_defaults() -> void:
+	jersey_number = 19
+	helmet_color_index = 0
+	accessory_style = 1
+	eye_style = 0
+	body_build = 1
+	stick_tape_index = 2
+	stick_shaft_style = 0
+	glove_style = 0
+	skate_accent_index = 0
+	left_handed = false
+	goalie_pad_style = 0
+	goalie_mask_style = 0
+	ref_helmet_style = 0
+	ref_armband_index = 0
+	ref_whistle_style = 0
+	save_settings()
 
 
 var _faceoff_spots_cache: Array[Dictionary] = []

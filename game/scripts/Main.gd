@@ -3,12 +3,53 @@ extends Node
 const TrainingCatalogScript := preload("res://scripts/game/TrainingCatalog.gd")
 
 var _current_view: Node = null
+var _transition_layer: CanvasLayer = null
+var _transition_curtain: ColorRect = null
+var _transition_tween: Tween = null
 
 
 func _ready() -> void:
+	_build_transition_curtain()
 	NetworkManager.room_ready.connect(_on_room_ready)
 	NetworkManager.disconnected.connect(_on_network_disconnected)
 	show_main_menu()
+
+
+func _build_transition_curtain() -> void:
+	_transition_layer = CanvasLayer.new()
+	_transition_layer.name = "SceneTransitionLayer"
+	_transition_layer.layer = 100
+	add_child(_transition_layer)
+
+	_transition_curtain = ColorRect.new()
+	_transition_curtain.name = "SceneTransitionCurtain"
+	_transition_curtain.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_transition_curtain.color = Color(0.03, 0.05, 0.10, 0.0)
+	_transition_curtain.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_transition_curtain.visible = false
+	_transition_layer.add_child(_transition_curtain)
+
+
+func _transition_to_view(mount_fn: Callable, fade_out: float = 0.32, fade_in: float = 0.55) -> void:
+	if DisplayServer.get_name() == "headless" or XRManager.is_vr_active() or _transition_curtain == null:
+		mount_fn.call()
+		return
+	if _transition_tween != null and _transition_tween.is_valid():
+		_transition_tween.kill()
+	_transition_curtain.visible = true
+	_transition_curtain.mouse_filter = Control.MOUSE_FILTER_STOP
+	_transition_tween = create_tween()
+	_transition_tween.tween_property(_transition_curtain, "color:a", 1.0, fade_out).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_transition_tween.tween_callback(func() -> void:
+		mount_fn.call()
+		if _transition_curtain != null:
+			_transition_curtain.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	)
+	_transition_tween.tween_property(_transition_curtain, "color:a", 0.0, fade_in).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	_transition_tween.tween_callback(func() -> void:
+		if _transition_curtain != null:
+			_transition_curtain.visible = false
+	)
 
 
 func _clear_view() -> void:
@@ -132,7 +173,14 @@ func show_lobby() -> void:
 	)
 
 
-func show_match() -> void:
+func show_match(use_soft_transition: bool = true) -> void:
+	if use_soft_transition:
+		_transition_to_view(_mount_match_view, 0.32, 0.58)
+	else:
+		_mount_match_view()
+
+
+func _mount_match_view() -> void:
 	_clear_view()
 	var match_script: GDScript = load("res://scripts/game/MatchController.gd")
 	var mc: MatchController = match_script.new()
@@ -141,9 +189,10 @@ func show_match() -> void:
 	_current_view = mc
 
 	mc.return_to_lobby_requested.connect(func() -> void:
-		if NetworkManager.is_host and NetworkManager.is_online:
-			NetworkManager.update_room_settings(GameConfig.match_settings, false)
+		var notify_room := NetworkManager.is_host and NetworkManager.is_online
 		show_lobby()
+		if notify_room:
+			NetworkManager.update_room_settings(GameConfig.match_settings, false)
 	)
 	mc.return_to_menu_requested.connect(func() -> void:
 		NetworkManager.leave_room(NetworkManager.is_host)

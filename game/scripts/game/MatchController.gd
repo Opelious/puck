@@ -9,10 +9,10 @@ enum FaceoffMove { NONE = 0, DRAW_BACK = 1, QUICK_WIN = 2, TIE_UP = 3 }
 enum StoppageStage { NONE = 0, RETRIEVE_PUCK = 1, BRING_TO_DOT = 2, LINEUP_WAIT = 3, MANUAL_CALL_SELECT = 4 }
 enum SpectatorView { BROADCAST = 0, FREE_CAM = 1, PLAYER_THIRD = 2, PLAYER_FIRST = 3, TOP_DOWN = 4 }
 
-const INTRO_ESTABLISH_END := 3.0
-const INTRO_AWAY_END := 5.9
-const INTRO_HOME_END := 9.2
-const INTRO_REF_END := 11.6
+const INTRO_ESTABLISH_END := 2.8
+const INTRO_REF_END := 5.8
+const INTRO_AWAY_END := 9.0
+const INTRO_HOME_END := 12.4
 
 const FACEOFF_MOVE_NAMES := ["NONE", "DRAW BACK", "QUICK WIN", "TIE-UP"]
 const PENALTY_DURATION := 18.0
@@ -236,6 +236,7 @@ var _ref_fade_caption: String = ""
 var _ref_puck_sight_quality: float = 1.0
 var _ref_puck_sight_blocked: bool = false
 var _net_send_accum: float = 0.0
+var _returning_to_lobby: bool = false
 var _is_paused: bool = false
 var _world_paused: bool = false
 var _window_focused: bool = true
@@ -351,6 +352,11 @@ func _ready() -> void:
 	hud.resume_requested.connect(_resume_game)
 	hud.rematch_requested.connect(_request_rematch)
 	hud.lobby_requested.connect(func() -> void:
+		if NetworkManager.is_online and not NetworkManager.is_host:
+			return
+		if _returning_to_lobby:
+			return
+		_returning_to_lobby = true
 		_set_mouse_captured(false)
 		return_to_lobby_requested.emit()
 	)
@@ -475,6 +481,14 @@ func _ready() -> void:
 	if not is_training_mode:
 		_set_mouse_captured(true)
 		call_deferred("_set_mouse_captured", true)
+	if not is_free_skate and not is_training_mode:
+		VoiceChatManager.register_world_context(
+			Callable(self, "_resolve_voice_peer_position"),
+			is_spectator,
+			phase == Phase.PLAYING
+		)
+	else:
+		VoiceChatManager.clear_world_context()
 
 
 func _notification(what: int) -> void:
@@ -486,6 +500,7 @@ func _notification(what: int) -> void:
 
 func _on_window_focus_exited() -> void:
 	_window_focused = false
+	GameConfig.release_held_actions()
 	_set_mouse_captured(false)
 
 
@@ -496,6 +511,11 @@ func _on_window_focus_entered() -> void:
 
 
 func _exit_tree() -> void:
+	if NetworkManager.relay_message.is_connected(_on_relay_message):
+		NetworkManager.relay_message.disconnect(_on_relay_message)
+	if NetworkManager.room_updated.is_connected(_on_room_updated):
+		NetworkManager.room_updated.disconnect(_on_room_updated)
+	VoiceChatManager.clear_world_context()
 	SoundSynth.stop_arena_ambience()
 	if get_tree() != null:
 		get_tree().paused = false
@@ -510,6 +530,25 @@ func _exit_tree() -> void:
 
 func is_simulation_paused() -> bool:
 	return (_is_paused and not NetworkManager.is_online) or _world_paused
+
+
+func _sync_voice_match_state() -> void:
+	if is_free_skate or is_training_mode:
+		return
+	var spatial_on := (phase != Phase.GAME_OVER)
+	var live_play := (phase == Phase.PLAYING)
+	VoiceChatManager.set_match_voice_state(spatial_on, is_spectator, live_play)
+
+
+func _resolve_voice_peer_position(peer_id: int) -> Variant:
+	if skaters.has(peer_id):
+		var s: Node3D = skaters[peer_id] as Node3D
+		if s != null and is_instance_valid(s):
+			return s.global_position + Vector3(0.0, 1.55, 0.0)
+	for r in referees:
+		if r != null and is_instance_valid(r) and int(r.get("ref_peer_id")) == peer_id:
+			return r.global_position + Vector3(0.0, 1.55, 0.0)
+	return null
 
 
 func _sync_pause_state() -> void:
@@ -548,7 +587,7 @@ func _input(event: InputEvent) -> void:
 				if jbtn == JOY_BUTTON_A or jbtn == JOY_BUTTON_START or jbtn == JOY_BUTTON_B:
 					wants_skip = true
 		if wants_skip:
-			skip_match_intro()
+			request_intro_skip_vote()
 			get_viewport().set_input_as_handled()
 		return
 
@@ -589,6 +628,8 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 		_is_paused = not _is_paused
+		if _is_paused:
+			GameConfig.release_held_actions()
 		if not _is_paused and NetworkManager.is_online and NetworkManager.is_host and _world_paused:
 			_world_paused = false
 			_broadcast_event("match_pause", {"paused": false})
@@ -688,6 +729,7 @@ func _physics_process(delta: float) -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 	_step_arena_ambience(delta)
+	_sync_voice_match_state()
 	if vr_rig != null and XRManager.is_vr_active():
 		_step_vr_match_rig(delta)
 
@@ -704,6 +746,8 @@ func _physics_process(delta: float) -> void:
 	if _intro_active and phase == Phase.INTRO:
 		_step_match_intro(delta)
 		return
+	elif _intro_ctrl != null:
+		_intro_ctrl.step_post_intro_fade(delta)
 
 	if _replay_active:
 		_step_goal_replay(delta)
@@ -955,7 +999,7 @@ func _step_match_flow(delta: float) -> void:
 						ref_stats["missed_calls"] = int(ref_stats.get("missed_calls", 0)) + 1
 						_begin_faceoff_drop(false)
 						_notify_ref_authority_delta(-0.08)
-						_show_callout("TOO SLOW! AUTO PUCK DROP", Color(1.0, 0.56, 0.28))
+						push_ref_cue("AUTO-DROP", Color(1.0, 0.56, 0.28))
 					else:
 						_begin_faceoff_drop(false)
 			else:
@@ -979,7 +1023,8 @@ func _step_match_flow(delta: float) -> void:
 				if local_player != null and puck != null and puck.last_touch_id == local_player.player_id:
 					_drill_shot_live = false
 					blue_score += 1
-					_show_callout("BIG SAVE!  (%d)" % blue_score, Color(0.24, 0.94, 1.0))
+					if hud != null:
+						hud.add_kill_feed_entry("GOALIE", GameConfig.TEAM_BLUE, "#%d" % blue_score, GameConfig.TEAM_SPECTATOR, "SAVE")
 					SoundSynth.play_sfx("save_chime", -2.0, 1.05)
 					GameConfig.rumble(0.4, 0.55, 0.18)
 				elif _drill_shot_timer <= 0.0:
@@ -991,7 +1036,8 @@ func _step_match_flow(delta: float) -> void:
 					_breakaway_save_counted = true
 					coral_score += 1
 					_breakaway_reset_timer = 2.35
-					_show_callout("GOALIE SAVE!  (Press R for next breakaway)", Color(1.0, 0.54, 0.42))
+					if hud != null:
+						hud.add_kill_feed_entry("GOALIE", GameConfig.TEAM_CORAL, "BREAKAWAY", GameConfig.TEAM_SPECTATOR, "SAVE")
 					SoundSynth.play_sfx("save_chime", -3.0, 0.94)
 				if _breakaway_reset_timer > 0.0:
 					_breakaway_reset_timer -= delta
@@ -1014,8 +1060,6 @@ func _step_match_flow(delta: float) -> void:
 					var tick_db := -3.5 if sec_left > 5 else -0.8
 					var tick_pitch := 0.94 + float(10 - sec_left) * 0.045
 					SoundSynth.play_sfx("period_tick", tick_db, tick_pitch)
-					if sec_left == 10:
-						_show_callout("FINAL 10 SECONDS!", Color(1.0, 0.84, 0.24))
 					_broadcast_event("period_tick", {"s": sec_left})
 				if time_remaining <= 0.0:
 					SoundSynth.play_sfx("period_buzzer", 0.5)
@@ -1162,7 +1206,8 @@ func _toss_puck_back_in(last_pos: Vector3) -> void:
 	puck.reset_for_faceoff(safe_spot)
 	puck.linear_velocity = inward * 6.5 + Vector3(0.0, 1.8, 0.0)
 	SoundSynth.play_sfx_3d("lob_pass", safe_spot, -1.0, 1.08, 34.0, 7.0)
-	_show_callout("NO REF — PUCK TOSSED BACK IN!", Color(0.45, 0.96, 1.0))
+	if hud != null:
+		hud.add_kill_feed_entry("PUCK", GameConfig.TEAM_SPECTATOR, "TOSSED BACK IN", GameConfig.TEAM_SPECTATOR, "PLAY ON")
 
 
 func _trigger_stoppage(reason: String, last_puck_pos: Vector3) -> void:
@@ -1241,7 +1286,7 @@ func _spawn_roster() -> void:
 				if coral_human_sk >= max_team_sk:
 					continue
 				coral_human_sk += 1
-		var entry := {"id": pid, "name": pname, "team": eff_team, "color": pcol, "bot": false, "goalie": human_as_goalie}
+		var entry := {"id": pid, "name": pname, "team": eff_team, "color": pcol, "bot": false, "goalie": human_as_goalie, "appearance": p_entry.get("appearance", {})}
 		if eff_team == GameConfig.TEAM_BLUE:
 			blue_list.append(entry)
 		else:
@@ -1373,6 +1418,8 @@ func _spawn_skater_from_entry(entry: Dictionary) -> PlayerController:
 		else:
 			var arch := int(entry.get("archetype", BotAI.Archetype.TWO_WAY))
 			style_opts = _build_bot_visual_style(arch, int(entry["id"]))
+	elif not is_local and typeof(entry.get("appearance", null)) == TYPE_DICTIONARY and not (entry["appearance"] as Dictionary).is_empty():
+		style_opts = GameConfig.appearance_to_style_opts(entry["appearance"], int(entry["color"]))
 	pc.configure(
 		int(entry["id"]),
 		str(entry["name"]),
@@ -1418,14 +1465,17 @@ func _spawn_skater_from_entry(entry: Dictionary) -> PlayerController:
 				if in_oz or is_one_timer:
 					add_team_pressure(shooter_ref.team, 0.18 if is_one_timer else TEAM_PRESSURE_SHOT_GAIN)
 			if is_one_timer:
-				_show_callout("GOLDEN ONE-TIMER!", Color(1.0, 0.86, 0.22))
+				if shooter_ref == local_player and hud != null:
+					hud.trigger_reticle_pulse(Color(1.0, 0.86, 0.22), "perfect")
 				SoundSynth.play_sfx("crowd_cheer", -4.5, 1.04)
 				if arena != null:
 					arena.trigger_crowd_react(1.5)
 		)
-		pc.stick.shot_quality_callout.connect(func(text: String, col: Color) -> void:
-			_show_callout(text, col)
+		pc.stick.action_feedback.connect(func(kind: String, col: Color) -> void:
+			if shooter_ref == local_player and hud != null:
+				hud.trigger_reticle_pulse(col, kind)
 		)
+		pc.stick.shot_blocked.connect(_on_shot_blocked)
 	skaters[int(entry["id"])] = pc
 	_ensure_player_stat(pc)
 	if is_local:
@@ -1707,13 +1757,10 @@ func _on_skater_celebration_triggered(skater: PlayerController, celly_type: int)
 			SoundSynth.play_sfx("crowd_cheer", -4.0, randf_range(1.02, 1.12))
 			if arena != null:
 				arena.trigger_crowd_react(1.4)
-			_show_callout("FIST BUMP!!  %s & %s!" % [skater.display_name.to_upper(), partner.display_name.to_upper()], GameConfig.get_team_color(skater.team).lightened(0.22))
 	elif celly_type >= PlayerController.CellyType.KNEE_SLIDE:
 		SoundSynth.play_sfx("crowd_cheer", -3.5, randf_range(0.98, 1.10))
 		if arena != null:
 			arena.trigger_crowd_react(2.0)
-		var cname := str(PlayerController.CELLY_NAMES.get(celly_type, "BIG CELLY!!"))
-		_show_callout("%s  —  %s" % [skater.display_name.to_upper(), cname], Color(1.0, 0.86, 0.24))
 
 	if NetworkManager.is_online:
 		_broadcast_event("celly", {"pid": skater.player_id, "ct": celly_type})
@@ -1823,37 +1870,48 @@ func _on_body_check(checker_name: String, checker_team: int, victim_name: String
 	})
 
 
+func _on_shot_blocked(blocker: Node, shooter_name: String, shooter_team: int, block_kind: String) -> void:
+	if blocker == null or not is_instance_valid(blocker):
+		return
+	var blocker_name := str(blocker.get("display_name"))
+	var blocker_team := int(blocker.get("team"))
+	var target_name := shooter_name if not shooter_name.is_empty() else "SHOT"
+	if hud != null:
+		hud.add_kill_feed_entry(blocker_name, blocker_team, target_name, shooter_team, block_kind)
+	_broadcast_event("check", {
+		"cn": blocker_name,
+		"ct": blocker_team,
+		"vn": target_name,
+		"vt": shooter_team,
+		"ht": block_kind,
+	})
+
+
 func _on_call_for_pass(requester: PlayerController) -> void:
 	if is_free_skate and puck != null and is_instance_valid(requester):
 		match practice_drill:
 			"goalie_drill":
 				if _shooter_bot != null and is_instance_valid(_shooter_bot):
 					_start_practice_goalie_rep()
-					_show_callout("NEXT SHOT INCOMING!", Color(1.0, 0.74, 0.28))
 				else:
 					puck.reset_for_faceoff(Vector3(0.0, 0.14, -GameConfig.GOAL_LINE_Z + 3.2))
-					_show_callout("PUCK DROPPED IN CREASE!", Color(0.45, 0.95, 1.0))
 				return
 			"one_timer":
 				if _feeder_bot != null and is_instance_valid(_feeder_bot):
 					var ai_feed := _feeder_bot.get_node_or_null("BotAI") as BotAI
 					if ai_feed != null:
 						ai_feed.request_immediate_feed()
-						_show_callout("PASS CALLED — HOLD LMB TO RIP ONE-TIMER!", Color(1.0, 0.86, 0.24))
 						return
 			"breakaway":
 				_start_practice_breakaway_rep()
-				_show_callout("FRESH BREAKAWAY!", Color(0.28, 0.92, 1.0))
 				return
 			"faceoff_lab":
 				_start_next_faceoff_lab_rep()
-				_show_callout("NEXT FACEOFF DOT!", Color(0.28, 0.94, 0.72))
 				return
 			"target_sniping":
 				var fwd := -requester.global_transform.basis.z
 				puck.reset_for_faceoff(requester.global_position + fwd * 1.25 + Vector3(0.0, 0.14, 0.0))
 				puck.register_touch(requester.player_id, requester.display_name, requester.team, false)
-				_show_callout("PUCK RESET TO STICK!", Color(0.45, 0.95, 1.0))
 				return
 	for s in skaters.values():
 		var s_pc := s as PlayerController
@@ -1861,7 +1919,6 @@ func _on_call_for_pass(requester: PlayerController) -> void:
 			var ai_bot := s_pc.get_node_or_null("BotAI") as BotAI
 			if ai_bot != null:
 				ai_bot.notify_pass_request(requester)
-	_show_callout("PASS CALLED!", Color(0.45, 0.95, 1.0))
 
 
 func _uses_faceoff_duel() -> bool:
@@ -1915,9 +1972,25 @@ func _on_practice_bot_shot() -> void:
 func _mount_practice_targets() -> void:
 	_practice_ctrl.mount_practice_targets()
 
-func _show_callout(text: String, color: Color) -> void:
+func push_ref_cue(tag: String, color: Color, duration: float = 1.2) -> void:
+	if _ref_mode_ctrl != null:
+		_ref_mode_ctrl.push_ref_cue(tag, color, duration)
 	if hud != null:
-		hud.show_callout(text, color)
+		hud.trigger_reticle_pulse(color, "denied")
+
+
+func trigger_ref_success_pulse() -> void:
+	if hud != null and is_ref_mode:
+		hud.trigger_reticle_pulse(Color(0.28, 0.96, 0.72), "success")
+
+
+func trigger_ref_denied(auth_short: bool = false) -> void:
+	SoundSynth.play_sfx("ui_pop", -5.0, 0.72)
+	if hud != null and is_ref_mode:
+		if auth_short:
+			hud.trigger_ref_auth_denied()
+		else:
+			hud.trigger_reticle_pulse(Color(1.0, 0.56, 0.30), "denied")
 
 
 func _broadcast_snapshot() -> void:
@@ -1938,6 +2011,7 @@ func _broadcast_snapshot() -> void:
 			s.is_goalie_exhausted(),
 			snappedf(s.stamina, 0.02),
 			s.turbo_active,
+			s.is_crouching,
 		])
 	var ref_arr := []
 	for r_i in range(referees.size()):
@@ -2030,7 +2104,8 @@ func _on_relay_message(from_peer: int, payload: Dictionary) -> void:
 						float(row[7]),
 						bool(row[8]) if row.size() >= 9 else false,
 						float(row[9]) if row.size() >= 10 else -1.0,
-						bool(row[10]) if row.size() >= 11 else false
+						bool(row[10]) if row.size() >= 11 else false,
+						bool(row[11]) if row.size() >= 12 else false
 					)
 		for rrow in payload.get("r", []):
 			if typeof(rrow) == TYPE_ARRAY and rrow.size() >= 9:
@@ -2071,6 +2146,9 @@ func _on_relay_message(from_peer: int, payload: Dictionary) -> void:
 				if sp != null and not sp.is_local_human:
 					sp.trigger_celebration(c_type, false)
 		elif ev == "gameover":
+			if _replay_active:
+				_end_goal_replay()
+			_replay_pending = false
 			blue_score = int(d.get("bs", blue_score))
 			coral_score = int(d.get("cs", coral_score))
 			phase = Phase.GAME_OVER
@@ -2108,8 +2186,6 @@ func _on_relay_message(from_peer: int, payload: Dictionary) -> void:
 		elif ev == "period_tick":
 			var sl := int(d.get("s", 5))
 			SoundSynth.play_sfx("period_tick", -3.5 if sl > 5 else -0.8, 0.94 + float(10 - sl) * 0.045)
-			if sl == 10:
-				_show_callout("FINAL 10 SECONDS!", Color(1.0, 0.84, 0.24))
 		elif ev == "period_buzzer":
 			SoundSynth.play_sfx("period_buzzer", 0.5)
 		elif ev == "glass_break":
@@ -2136,6 +2212,17 @@ func _on_relay_message(from_peer: int, payload: Dictionary) -> void:
 		elif ev == "skip_intro":
 			if _intro_active:
 				skip_match_intro(false)
+		elif ev == "intro_skip_vote":
+			if _intro_active and NetworkManager.is_host:
+				_intro_ctrl.register_skip_vote(from_peer)
+		elif ev == "intro_skip_tally":
+			if _intro_active and not NetworkManager.is_host:
+				_intro_ctrl.apply_skip_tally(
+					int(d.get("votes", 0)),
+					int(d.get("needed", 1)),
+					int(d.get("total", 1)),
+					d.get("voters", [])
+				)
 		elif ev == "ref_call_lock":
 			var lock_ref := int(d.get("ref", -1))
 			if lock_ref < 0:
@@ -2153,21 +2240,29 @@ func _on_relay_message(from_peer: int, payload: Dictionary) -> void:
 
 func _on_room_updated(_players: Array, _settings: Dictionary, in_match: bool) -> void:
 	if not in_match and NetworkManager.is_online:
+		if _returning_to_lobby:
+			return
+		_returning_to_lobby = true
 		_set_mouse_captured(false)
 		return_to_lobby_requested.emit()
 		return
 	if not is_free_skate and not is_training_mode:
 		sync_live_roster_from_room()
+	if _intro_active and phase == Phase.INTRO and _intro_ctrl != null:
+		_intro_ctrl.on_roster_changed()
 	if hud != null:
 		hud.refresh_live_session_panel()
+		if phase == Phase.GAME_OVER:
+			hud.refresh_game_over_controls()
 
 
 func _on_hud_switch_role_requested(team: int, is_goalie: bool) -> void:
 	if not NetworkManager.can_peer_take_role(NetworkManager.local_peer_id, team, is_goalie, NetworkManager.is_host):
-		if team == GameConfig.TEAM_REFEREE:
-			_show_callout("REFEREE ACCESS IS HOST-ASSIGNED ONLY!", Color(1.0, 0.56, 0.30))
-		elif team == GameConfig.TEAM_BLUE or team == GameConfig.TEAM_CORAL:
-			_show_callout("CANNOT JOIN THAT TEAM SLOT RIGHT NOW!", Color(1.0, 0.56, 0.30))
+		if hud != null:
+			if team == GameConfig.TEAM_REFEREE:
+				hud.add_kill_feed_entry("ROOM", GameConfig.TEAM_SPECTATOR, "REF HOST-ASSIGNED ONLY", GameConfig.TEAM_SPECTATOR, "DENIED")
+			elif team == GameConfig.TEAM_BLUE or team == GameConfig.TEAM_CORAL:
+				hud.add_kill_feed_entry("ROOM", GameConfig.TEAM_SPECTATOR, "TEAM SLOT UNAVAILABLE", GameConfig.TEAM_SPECTATOR, "DENIED")
 		return
 	NetworkManager.set_local_meta(team, true, GameConfig.helmet_color_index, is_goalie)
 
@@ -2176,7 +2271,8 @@ func _on_hud_host_assign_ref_requested(target_peer_id: int, assign_as_ref: bool)
 	if not NetworkManager.is_host:
 		return
 	if not NetworkManager.host_assign_ref(target_peer_id, assign_as_ref):
-		_show_callout("REFEREE SLOTS FULL (MAX %d)!" % NetworkManager.get_room_max_refs(), Color(1.0, 0.56, 0.30))
+		if hud != null:
+			hud.add_kill_feed_entry("ROOM", GameConfig.TEAM_SPECTATOR, "REF SLOTS FULL (MAX %d)" % NetworkManager.get_room_max_refs(), GameConfig.TEAM_SPECTATOR, "DENIED")
 
 
 func _on_hud_host_toggle_midgame_join() -> void:
@@ -2186,7 +2282,8 @@ func _on_hud_host_toggle_midgame_join() -> void:
 	GameConfig.match_settings["allow_midgame_join_teams"] = next_v
 	GameConfig.save_settings()
 	NetworkManager.update_room_settings(GameConfig.match_settings, NetworkManager.room_in_match)
-	_show_callout("MID-GAME TEAM JOIN: %s" % ("ENABLED" if next_v else "WATCHERS ONLY"), Color(0.32, 0.94, 1.0))
+	if hud != null:
+		hud.add_kill_feed_entry("HOST", GameConfig.TEAM_SPECTATOR, "MID-GAME JOIN: %s" % ("ON" if next_v else "WATCHERS ONLY"), GameConfig.TEAM_SPECTATOR, "ROOM")
 
 
 func _on_hud_host_toggle_open_ref() -> void:
@@ -2196,7 +2293,8 @@ func _on_hud_host_toggle_open_ref() -> void:
 	GameConfig.match_settings["allow_open_ref"] = next_v
 	GameConfig.save_settings()
 	NetworkManager.update_room_settings(GameConfig.match_settings, NetworkManager.room_in_match)
-	_show_callout("REF ACCESS: %s" % ("ANYONE CAN JOIN" if next_v else "HOST ASSIGNS ONLY (SAFE)"), Color(1.0, 0.86, 0.28))
+	if hud != null:
+		hud.add_kill_feed_entry("HOST", GameConfig.TEAM_SPECTATOR, "REF ACCESS: %s" % ("OPEN" if next_v else "HOST ONLY"), GameConfig.TEAM_SPECTATOR, "ROOM")
 
 
 func _despawn_skater(pid: int) -> void:
@@ -2243,6 +2341,7 @@ func sync_live_roster_from_room() -> void:
 	var desired_humans: Dictionary = {} # peerId -> room_player dict (team 0 or 1)
 	var desired_ref_peers: Array[int] = []
 	var desired_ref_names: Dictionary = {}
+	var desired_ref_apps: Dictionary = {}
 	for p in NetworkManager.room_players:
 		var pid := int(p.get("peerId", -1))
 		var tm := int(p.get("team", GameConfig.TEAM_SPECTATOR))
@@ -2251,6 +2350,7 @@ func sync_live_roster_from_room() -> void:
 		elif tm == GameConfig.TEAM_REFEREE:
 			desired_ref_peers.append(pid)
 			desired_ref_names[pid] = str(p.get("name", "Referee"))
+			desired_ref_apps[pid] = p.get("appearance", {})
 
 	# 1. Remove any human skater whose peer left, became Spectator/Ref, or switched team/goalie role
 	var remove_ids: Array[int] = []
@@ -2308,6 +2408,7 @@ func sync_live_roster_from_room() -> void:
 			"color": int(p.get("colorIndex", 0)),
 			"bot": false,
 			"goalie": want_g,
+			"appearance": p.get("appearance", {}),
 		}
 		var new_pc := _spawn_skater_from_entry(entry)
 		new_pc.set_spawn(spawn_pos, spawn_yaw)
@@ -2371,6 +2472,13 @@ func sync_live_roster_from_room() -> void:
 			if is_local_slot:
 				new_local_ref_idx = r_i
 			r_node.call("configure_ref_role", r_i, is_two_ref_mode, other_r, peer_for_slot, name_for_slot)
+			if r_node.has_method("apply_ref_appearance"):
+				if is_local_slot:
+					r_node.call("apply_ref_appearance", GameConfig.appearance_to_style_opts(GameConfig.get_local_appearance_dict()))
+				elif peer_for_slot > 0 and typeof(desired_ref_apps.get(peer_for_slot, null)) == TYPE_DICTIONARY and not (desired_ref_apps[peer_for_slot] as Dictionary).is_empty():
+					r_node.call("apply_ref_appearance", GameConfig.appearance_to_style_opts(desired_ref_apps[peer_for_slot]))
+				else:
+					r_node.call("apply_ref_appearance", {})
 			if is_local_slot:
 				r_node.call("enable_player_control", true)
 			else:
@@ -2388,10 +2496,13 @@ func sync_live_roster_from_room() -> void:
 	if puck != null and is_instance_valid(puck):
 		puck.set_ref_highlight(is_ref_mode)
 
+	if is_ref_mode != was_ref:
+		GameConfig.release_held_actions()
+
 	if is_ref_mode and referee != null and is_instance_valid(referee):
 		_clear_spectator_fp_hide()
-		if not was_ref:
-			_show_callout("ASSIGNED AS REFEREE!", Color(1.0, 0.86, 0.28))
+		if not was_ref and hud != null:
+			hud.add_kill_feed_entry("YOU", GameConfig.TEAM_REFEREE, "REFEREE", GameConfig.TEAM_REFEREE, "ROLE")
 	elif local_player != null and is_instance_valid(local_player):
 		_clear_spectator_fp_hide()
 		if local_player.camera != null:
@@ -2400,12 +2511,14 @@ func sync_live_roster_from_room() -> void:
 			local_player.avatar.set_first_person(not GameConfig.third_person_camera)
 		if was_ref:
 			close_manual_penalty_wheel()
-			_show_callout("SWITCHED TO %s!" % GameConfig.get_team_name(local_player.team), GameConfig.get_team_color(local_player.team))
+			if hud != null:
+				hud.add_kill_feed_entry("YOU", local_player.team, GameConfig.get_team_name(local_player.team), local_player.team, "ROLE")
 	else:
 		is_spectator = true
 		if was_ref:
 			close_manual_penalty_wheel()
-			_show_callout("SWITCHED TO WATCHER (SPECTATOR)!", Color(0.55, 0.88, 1.0))
+			if hud != null:
+				hud.add_kill_feed_entry("YOU", GameConfig.TEAM_SPECTATOR, "WATCHER", GameConfig.TEAM_SPECTATOR, "ROLE")
 		if spectator_camera != null:
 			spectator_camera.current = true
 		if _spectator_listener != null and DisplayServer.get_name() != "headless":
@@ -3169,12 +3282,8 @@ func _resolve_and_execute_faceoff() -> void:
 	if is_free_skate and practice_drill == "faceoff_lab":
 		if winner_team == GameConfig.TEAM_BLUE:
 			blue_score += 1
-			_show_callout("FACEOFF WON!  (%s)  •  Next dot in 3s (or press R)" % FACEOFF_MOVE_NAMES[blue_move], Color(0.28, 0.94, 0.72))
 		elif winner_team == GameConfig.TEAM_CORAL:
 			coral_score += 1
-			_show_callout("FACEOFF LOST!  (%s beat %s)  •  Press R for next" % [FACEOFF_MOVE_NAMES[coral_move], FACEOFF_MOVE_NAMES[blue_move]], Color(1.0, 0.46, 0.54))
-		else:
-			_show_callout("FACEOFF SCRAMBLE!  •  Next dot in 3s (or press R)", Color(1.0, 0.86, 0.28))
 		_faceoff_lab_reset_timer = 3.0
 	if hud != null:
 		hud.add_kill_feed_entry(feed_winner, feed_winner_team, feed_loser, feed_loser_team, feed_tag)
@@ -3518,8 +3627,11 @@ func _step_skate_trails(skater_list: Array) -> void:
 func start_match_intro() -> void:
 	_intro_ctrl.start_match_intro()
 
-func skip_match_intro(broadcast: bool = true) -> void:
-	_intro_ctrl.skip_match_intro(broadcast)
+func skip_match_intro(broadcast: bool = true, immediate: bool = false) -> void:
+	_intro_ctrl.skip_match_intro(broadcast, immediate)
+
+func request_intro_skip_vote() -> bool:
+	return _intro_ctrl.request_local_skip_vote()
 
 func _format_team_roster_line(team_id: int) -> String:
 	return _intro_ctrl.format_team_roster_line(team_id)

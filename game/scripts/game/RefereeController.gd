@@ -104,6 +104,7 @@ var _is_first_person: bool = false
 var _whistle_ring: MeshInstance3D
 var _eyes: Array[Node3D] = []
 var _name_label: Label3D
+var _voice_label: Label3D
 var whistle_prep_progress: float = 0.0 # 0..1 manual whistle hold progress (raises whistle to mouth!)
 var _whistle_prep_blend: float = 0.0
 
@@ -136,9 +137,17 @@ var _net_yaw: float = 0.0
 var _net_pitch: float = -0.10
 var _net_vel: Vector3 = Vector3.ZERO
 var _has_net_pose: bool = false
+var preview_mode: bool = false
+var _ref_style_opts: Dictionary = {}
 
 
 func _ready() -> void:
+	if preview_mode:
+		_build_visuals()
+		set_physics_process(false)
+		set_process(false)
+		set_process_input(false)
+		return
 	add_to_group("referee")
 	add_to_group("skaters")
 	collision_layer = 0 if no_rules_mode else 2 # Same layer as skaters when rules are ON; 0 in No-Rules Mode
@@ -184,15 +193,20 @@ func _ready() -> void:
 
 
 func enable_player_control(local: bool) -> void:
+	var was_local := is_local_human
 	is_player_controlled = true
 	is_local_human = local
-	if local:
+	if local and not was_local:
 		velocity = Vector3.ZERO
 		_faceoff_aligning = false
 		_faceoff_look_ease_timer = 0.0
 		_has_net_pose = false
 		controls_locked = false
 		look_locked = false
+		look_yaw = rotation.y
+		_prev_look_yaw = look_yaw
+		look_pitch = clampf(look_pitch, -0.78, 0.62)
+		_prev_look_pitch = look_pitch
 	if camera != null:
 		camera.current = is_local_human
 	if _audio_listener != null and is_local_human and DisplayServer.get_name() != "headless":
@@ -200,6 +214,9 @@ func enable_player_control(local: bool) -> void:
 	if is_local_human and camera_pivot != null:
 		camera_pivot.top_level = true
 		camera_pivot.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+		if not was_local:
+			camera_pivot.global_position = global_position + Vector3(0.0, 1.54, 0.0)
+			camera_pivot.rotation = Vector3(look_pitch, look_yaw, 0.0)
 		if camera != null:
 			camera.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	_set_first_person_visuals(is_local_human and not GameConfig.third_person_camera)
@@ -475,22 +492,74 @@ func _update_local_camera(delta: float) -> void:
 	camera.fov = lerpf(camera.fov, target_fov, clampf(delta * 8.5, 0.0, 1.0))
 
 
+func apply_ref_appearance(style_opts: Dictionary) -> void:
+	_ref_style_opts = style_opts.duplicate()
+	if _body_pivot != null and is_instance_valid(_body_pivot):
+		_body_pivot.queue_free()
+		_body_pivot = null
+	if _whistle_ring != null and is_instance_valid(_whistle_ring):
+		_whistle_ring.queue_free()
+		_whistle_ring = null
+	if _name_label != null and is_instance_valid(_name_label):
+		var prev_txt := _name_label.text
+		_name_label.queue_free()
+		_name_label = null
+		if _voice_label != null and is_instance_valid(_voice_label):
+			_voice_label.queue_free()
+			_voice_label = null
+		_build_visuals()
+		if _name_label != null:
+			_name_label.text = prev_txt
+	else:
+		if _voice_label != null and is_instance_valid(_voice_label):
+			_voice_label.queue_free()
+			_voice_label = null
+		_build_visuals()
+	if _fp_arms_root != null and is_instance_valid(_fp_arms_root):
+		_fp_arms_root.queue_free()
+		_fp_arms_root = null
+		_build_fp_arms()
+	_set_first_person_visuals(_is_first_person)
+
+
+func step_preview_animation(delta: float) -> void:
+	if _signal_timer > 0.0:
+		_signal_timer = maxf(0.0, _signal_timer - delta)
+		_signal_elapsed += delta
+		if _signal_timer <= 0.0:
+			active_signal = RefSignal.NONE
+	_animate_ref(delta)
+
+
 func _build_visuals() -> void:
 	_body_pivot = Node3D.new()
 	_body_pivot.name = "RefBodyPivot"
 	add_child(_body_pivot)
 
+	var ref_helmet := clampi(int(_ref_style_opts.get("ref_helmet_style", 0)), 0, GameConfig.REF_HELMET_STYLES.size() - 1)
+	var ref_band_idx := clampi(int(_ref_style_opts.get("ref_armband_index", 0)), 0, GameConfig.REF_ARMBAND_COLORS.size() - 1)
+	var ref_whistle_idx := clampi(int(_ref_style_opts.get("ref_whistle_style", 0)), 0, GameConfig.REF_WHISTLE_STYLES.size() - 1)
+	var eye_style := clampi(int(_ref_style_opts.get("eye_style", 0)), 0, GameConfig.EYE_STYLES.size() - 1)
+	var skate_idx := clampi(int(_ref_style_opts.get("skate_accent_index", 0)), 0, GameConfig.SKATE_ACCENT_COLORS.size() - 1)
+	var jersey_num := int(_ref_style_opts.get("jersey_num", 0))
+	var width_scale := clampf(float(_ref_style_opts.get("body_width", 1.0)), 0.88, 1.18)
+
+	var band_col: Color = GameConfig.REF_ARMBAND_COLORS[ref_band_idx]["color"]
+	var whistle_col: Color = GameConfig.REF_WHISTLE_STYLES[ref_whistle_idx]["color"]
+	var skate_col: Color = GameConfig.SKATE_ACCENT_COLORS[skate_idx]["color"]
+
 	var mat_white := GameConfig.make_bubbly_material(Color(0.95, 0.96, 0.98), 0.35, 0.25)
 	var mat_black := GameConfig.make_bubbly_material(Color(0.12, 0.14, 0.18), 0.30, 0.28)
-	var mat_orange := GameConfig.make_bubbly_material(Color(1.0, 0.42, 0.12), 0.50, 0.22)
-	var mat_silver := GameConfig.make_bubbly_material(Color(0.84, 0.88, 0.94), 0.70, 0.15)
+	var mat_orange := GameConfig.make_bubbly_material(band_col, 0.50, 0.22)
+	var mat_silver := GameConfig.make_bubbly_material(whistle_col, 0.70, 0.15)
+	var mat_skate := GameConfig.make_bubbly_material(skate_col, 0.72, 0.14)
 	var mat_skin := GameConfig.make_bubbly_material(Color(0.98, 0.88, 0.76), 0.30, 0.32)
 
 	# Black hockey pants / lower torso
 	var pants := MeshInstance3D.new()
 	var pmesh := CylinderMesh.new()
-	pmesh.top_radius = 0.38
-	pmesh.bottom_radius = 0.35
+	pmesh.top_radius = 0.38 * width_scale
+	pmesh.bottom_radius = 0.35 * width_scale
 	pmesh.height = 0.46
 	pants.mesh = pmesh
 	pants.material_override = mat_black
@@ -500,7 +569,7 @@ func _build_visuals() -> void:
 	# Striped referee jersey (white core + crisp black vertical stripes)
 	var torso := MeshInstance3D.new()
 	var tmesh := CapsuleMesh.new()
-	tmesh.radius = 0.39
+	tmesh.radius = 0.39 * width_scale
 	tmesh.height = 0.96
 	torso.mesh = tmesh
 	torso.material_override = mat_white
@@ -515,11 +584,23 @@ func _build_visuals() -> void:
 		smesh.size = Vector3(0.09, 0.62, 0.06)
 		stripe.mesh = smesh
 		stripe.material_override = mat_black
-		stripe.position = Vector3(sin(a) * 0.37, 0.94, cos(a) * 0.37)
+		stripe.position = Vector3(sin(a) * (0.37 * width_scale), 0.94, cos(a) * (0.37 * width_scale))
 		stripe.rotation.y = a
 		_body_pivot.add_child(stripe)
 
-	# Cute head + black referee helmet
+	# Official back jersey number badge (when set!)
+	if jersey_num > 0:
+		var num_lbl := Label3D.new()
+		num_lbl.name = "RefJerseyNumBack"
+		num_lbl.text = str(jersey_num)
+		num_lbl.font_size = 46
+		num_lbl.modulate = band_col.lightened(0.25)
+		num_lbl.outline_size = 12
+		num_lbl.outline_modulate = Color(0.06, 0.08, 0.12)
+		num_lbl.position = Vector3(0.0, 0.96, (0.39 * width_scale) + 0.04)
+		_body_pivot.add_child(num_lbl)
+
+	# Cute head + black referee helmet / retro cap + optional visor
 	_head_parts.clear()
 	var head := MeshInstance3D.new()
 	var hmesh := SphereMesh.new()
@@ -541,30 +622,105 @@ func _build_visuals() -> void:
 	_body_pivot.add_child(helmet)
 	_head_parts.append(helmet)
 
-	# Googly eyes facing -Z (forward)
+	if ref_helmet == 3:
+		# Classic Retro Official Cap brim!
+		var brim := MeshInstance3D.new()
+		brim.name = "RefCapBrim"
+		var brm := BoxMesh.new()
+		brm.size = Vector3(0.42, 0.045, 0.24)
+		brim.mesh = brm
+		brim.material_override = mat_black
+		brim.position = Vector3(0.0, 1.66, -0.26)
+		brim.rotation_degrees = Vector3(8.0, 0.0, 0.0)
+		_body_pivot.add_child(brim)
+		_head_parts.append(brim)
+	elif ref_helmet == 1 or ref_helmet == 2:
+		# Clear or Tinted Referee Visor!
+		var rvisor := MeshInstance3D.new()
+		rvisor.name = "RefHelmetVisor"
+		var rvm := BoxMesh.new()
+		rvm.size = Vector3(0.54, 0.14, 0.20)
+		rvisor.mesh = rvm
+		var rvmat := StandardMaterial3D.new()
+		rvmat.albedo_color = Color(0.10, 0.14, 0.20, 0.72) if ref_helmet == 2 else Color(0.62, 0.90, 1.0, 0.44)
+		rvmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		rvmat.metallic = 0.45 if ref_helmet == 2 else 0.15
+		rvmat.roughness = 0.08
+		rvisor.material_override = rvmat
+		rvisor.position = Vector3(0.0, 1.58, -0.24)
+		_body_pivot.add_child(rvisor)
+		_head_parts.append(rvisor)
+
+	# Googly eyes facing -Z (forward) with customizable eye expression!
 	_eyes.clear()
 	for sx in [-1.0, 1.0]:
 		var eye_white := MeshInstance3D.new()
 		var ewm := SphereMesh.new()
 		ewm.radius = 0.078
-		ewm.height = 0.156
+		ewm.height = 0.09 if eye_style == 2 else 0.156
 		eye_white.mesh = ewm
 		eye_white.material_override = mat_white
 		eye_white.position = Vector3(sx * 0.11, 1.56, -0.25)
+		if eye_style == 2:
+			eye_white.rotation_degrees = Vector3(0.0, 0.0, -sx * 14.0)
 		_body_pivot.add_child(eye_white)
 		_head_parts.append(eye_white)
 
 		var pupil := MeshInstance3D.new()
 		var pm := SphereMesh.new()
 		pm.radius = 0.042
-		pm.height = 0.084
+		pm.height = 0.055 if eye_style == 2 else 0.084
 		pupil.mesh = pm
 		pupil.material_override = mat_black
 		pupil.position = Vector3(0.0, 0.0, -0.055)
 		eye_white.add_child(pupil)
 		_eyes.append(eye_white)
 
-	# Silver whistle held near mouth (hidden when hand-held whistle is actively raised)
+		if eye_style == 1:
+			var brow := MeshInstance3D.new()
+			var brm := BoxMesh.new()
+			brm.size = Vector3(0.15, 0.04, 0.05)
+			brow.mesh = brm
+			brow.material_override = mat_black
+			brow.position = Vector3(sx * 0.11, 1.65, -0.29)
+			brow.rotation_degrees = Vector3(0.0, 0.0, sx * 24.0)
+			_body_pivot.add_child(brow)
+			_head_parts.append(brow)
+		elif eye_style == 4:
+			var glint := MeshInstance3D.new()
+			var gm := SphereMesh.new()
+			gm.radius = 0.020
+			gm.height = 0.040
+			glint.mesh = gm
+			glint.material_override = GameConfig.make_bubbly_material(Color(1.0, 0.96, 0.56), 0.2, 0.1, 0.75)
+			glint.position = Vector3(0.02, 0.028, -0.078)
+			eye_white.add_child(glint)
+
+	if eye_style == 3:
+		var rshades_mat := StandardMaterial3D.new()
+		rshades_mat.albedo_color = Color(0.06, 0.08, 0.12)
+		rshades_mat.metallic = 0.80
+		rshades_mat.roughness = 0.08
+		var rbridge := MeshInstance3D.new()
+		rbridge.name = "RefCoolShades"
+		var rbm := BoxMesh.new()
+		rbm.size = Vector3(0.42, 0.035, 0.04)
+		rbridge.mesh = rbm
+		rbridge.material_override = rshades_mat
+		rbridge.position = Vector3(0.0, 1.58, -0.315)
+		_body_pivot.add_child(rbridge)
+		_head_parts.append(rbridge)
+		for sx in [-1.0, 1.0]:
+			var rlens := MeshInstance3D.new()
+			var rlm := BoxMesh.new()
+			rlm.size = Vector3(0.16, 0.11, 0.05)
+			rlens.mesh = rlm
+			rlens.material_override = rshades_mat
+			rlens.position = Vector3(sx * 0.11, 1.56, -0.315)
+			_body_pivot.add_child(rlens)
+			_head_parts.append(rlens)
+
+	# Whistle held near mouth (hidden when hand-held whistle is actively raised)
 	_mouth_whistle = MeshInstance3D.new()
 	var wm := CylinderMesh.new()
 	wm.top_radius = 0.032
@@ -577,7 +733,7 @@ func _build_visuals() -> void:
 	_body_pivot.add_child(_mouth_whistle)
 	_head_parts.append(_mouth_whistle)
 
-	# Left & Right articulated 2-joint arms with bright orange referee armbands!
+	# Left & Right articulated 2-joint arms with customizable referee armbands!
 	var l_rig := _make_ref_arm(-1.0, mat_white, mat_orange, mat_black)
 	var r_rig := _make_ref_arm(1.0, mat_white, mat_orange, mat_black)
 	_left_arm = l_rig["shoulder"]
@@ -587,7 +743,7 @@ func _build_visuals() -> void:
 	_body_pivot.add_child(_left_arm)
 	_body_pivot.add_child(_right_arm)
 
-	_tp_whistle_node = _build_whistle_mesh()
+	_tp_whistle_node = _build_whistle_mesh(whistle_col)
 	_tp_whistle_node.name = "ThirdPersonWhistle"
 	_tp_whistle_node.position = Vector3(0.0, -0.31, -0.055)
 	_tp_whistle_node.visible = false
@@ -612,7 +768,7 @@ func _build_visuals() -> void:
 		var blm := BoxMesh.new()
 		blm.size = Vector3(0.04, 0.06, 0.38)
 		blade.mesh = blm
-		blade.material_override = mat_silver
+		blade.material_override = mat_skate
 		blade.position = Vector3(sx * 0.18, 0.03, 0.0)
 		_body_pivot.add_child(blade)
 
@@ -643,6 +799,19 @@ func _build_visuals() -> void:
 	_name_label.outline_modulate = Color(0.08, 0.10, 0.14)
 	_name_label.position = Vector3(0.0, 2.25, 0.0)
 	add_child(_name_label)
+
+	# Overhead proximity voice speaking indicator for human-controlled refs
+	_voice_label = Label3D.new()
+	_voice_label.name = "RefVoiceSpeakingBadge"
+	_voice_label.text = "((•))"
+	_voice_label.font_size = 38
+	_voice_label.modulate = Color(0.32, 0.96, 1.0)
+	_voice_label.outline_size = 10
+	_voice_label.outline_modulate = Color(0.06, 0.16, 0.24)
+	_voice_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_voice_label.position = Vector3(0.0, 2.62, 0.0)
+	_voice_label.visible = false
+	add_child(_voice_label)
 
 
 func _make_ref_arm(side_x: float, sleeve_mat: Material, band_mat: Material, glove_mat: Material) -> Dictionary:
@@ -704,11 +873,11 @@ func _make_ref_arm(side_x: float, sleeve_mat: Material, band_mat: Material, glov
 	return {"shoulder": pivot, "forearm": forearm}
 
 
-func _build_whistle_mesh() -> Node3D:
-	# Authentic metallic silver hockey finger-grip referee whistle!
+func _build_whistle_mesh(whistle_col: Color = Color(0.88, 0.92, 0.96)) -> Node3D:
+	# Authentic metallic hockey finger-grip referee whistle!
 	var root := Node3D.new()
 	var mat_silver := StandardMaterial3D.new()
-	mat_silver.albedo_color = Color(0.88, 0.92, 0.96)
+	mat_silver.albedo_color = whistle_col
 	mat_silver.metallic = 0.88
 	mat_silver.roughness = 0.18
 	var mat_grip := GameConfig.make_bubbly_material(Color(0.10, 0.12, 0.15), 0.25, 0.35)
@@ -752,8 +921,13 @@ func _build_fp_arms() -> void:
 	# so playing as the Ref clearly shows your own official hockey hand signals!
 	if camera_pivot == null:
 		return
+	var ref_band_idx := clampi(int(_ref_style_opts.get("ref_armband_index", 0)), 0, GameConfig.REF_ARMBAND_COLORS.size() - 1)
+	var ref_whistle_idx := clampi(int(_ref_style_opts.get("ref_whistle_style", 0)), 0, GameConfig.REF_WHISTLE_STYLES.size() - 1)
+	var band_col: Color = GameConfig.REF_ARMBAND_COLORS[ref_band_idx]["color"]
+	var whistle_col: Color = GameConfig.REF_WHISTLE_STYLES[ref_whistle_idx]["color"]
+
 	var mat_white := GameConfig.make_bubbly_material(Color(0.95, 0.96, 0.98), 0.35, 0.25)
-	var mat_orange := GameConfig.make_bubbly_material(Color(1.0, 0.42, 0.12), 0.50, 0.22)
+	var mat_orange := GameConfig.make_bubbly_material(band_col, 0.50, 0.22)
 	var mat_black := GameConfig.make_bubbly_material(Color(0.12, 0.14, 0.18), 0.30, 0.28)
 
 	_fp_arms_root = Node3D.new()
@@ -774,7 +948,7 @@ func _build_fp_arms() -> void:
 	_fp_arms_root.add_child(_fp_left_arm)
 	_fp_arms_root.add_child(_fp_right_arm)
 
-	_fp_whistle_node = _build_whistle_mesh()
+	_fp_whistle_node = _build_whistle_mesh(whistle_col)
 	_fp_whistle_node.name = "FirstPersonWhistle"
 	_fp_whistle_node.position = Vector3(0.0, -0.30, -0.065)
 	_fp_whistle_node.rotation_degrees = Vector3(-18.0, 0.0, 0.0)
@@ -1007,6 +1181,15 @@ func trigger_goal_signal(goal_pos: Vector3) -> void:
 
 
 func step_referee(delta: float, puck: PuckController, all_skaters: Array) -> void:
+	if _voice_label != null:
+		var ref_talking := (ref_peer_id > 0) and (not is_local_human) and VoiceChatManager.is_peer_speaking(ref_peer_id)
+		_voice_label.visible = ref_talking and (not _is_first_person)
+		if ref_talking:
+			var lvl := VoiceChatManager.get_peer_speaking_level(ref_peer_id)
+			var pulse := 1.0 + lvl * 0.28 + sin(Time.get_ticks_msec() * 0.018) * 0.06
+			_voice_label.scale = Vector3.ONE * pulse
+		if _name_label != null:
+			_name_label.modulate = Color(0.45, 1.0, 0.92) if ref_talking else Color(1.0, 0.92, 0.42)
 	if stun_timer > 0.0:
 		stun_timer = maxf(0.0, stun_timer - delta)
 	if knockdown_timer > 0.0:
@@ -1223,13 +1406,8 @@ func _step_player_ref_skating(delta: float) -> void:
 			wants_turbo = off != null and (off.get_float("grip") > 0.55 or off.is_button_pressed("grip_click"))
 		var rspd_ratio := clampf(Vector2(velocity.x, velocity.z).length() / 9.5, 0.0, 1.0)
 		vr_rig.call("update_comfort_vignette", rspd_ratio, turbo_active or knockdown_timer > 0.0, delta)
-	elif not controls_locked:
-		move_in = Vector2(
-			Input.get_action_strength("move_right") - Input.get_action_strength("move_left"),
-			Input.get_action_strength("move_back") - Input.get_action_strength("move_forward")
-		)
-		if move_in.length() > 1.0:
-			move_in = move_in.normalized()
+	elif not controls_locked and GameConfig.is_gameplay_input_focused():
+		move_in = GameConfig.get_movement_input()
 		wants_turbo = Input.is_action_pressed("dash")
 
 	var has_usable := (stamina > 0.0) if turbo_active else (stamina >= TURBO_MIN_USE)

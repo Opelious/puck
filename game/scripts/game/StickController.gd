@@ -2,9 +2,10 @@ extends Node3D
 class_name StickController
 
 signal shot_fired(power: float, is_one_timer: bool)
-signal shot_quality_callout(text: String, color: Color)
+signal action_feedback(kind: String, color: Color)
 signal poke_triggered()
 signal trip_committed(offender: Node, victim: Node, world_pos: Vector3)
+signal shot_blocked(blocker: Node, shooter_name: String, shooter_team: int, block_kind: String)
 
 const CRADLE_RADIUS := 1.08
 const POSSESSION_RADIUS := 1.44
@@ -20,6 +21,7 @@ const SLAP_TARGET_CENTER := 0.82
 
 var stick_root: Node3D
 var blade_tip: Marker3D
+var shaft_heel: Marker3D
 var blade_mesh: MeshInstance3D
 var _tip_tape_mat: ShaderMaterial
 var _team_accent_col: Color = Color(0.54, 0.95, 1.0)
@@ -42,10 +44,12 @@ var _blade_vel: Vector3 = Vector3.ZERO
 var _shot_lock_timer: float = 0.0
 var _last_shot_time_ms: int = 0
 var _cradle_sound_cd: float = 0.0
+var _sweep_trip_cd: float = 0.0
+var _block_feed_cd: float = 0.0
 var _foot_poke_heat: Dictionary = {} # victim_id -> {"count": int, "last_ms": int}
 
 
-func setup(team: int, is_goalie: bool = false, tape_color_override: Color = Color(-1.0, -1.0, -1.0), left_handed_shot: bool = false) -> void:
+func setup(team: int, is_goalie: bool = false, tape_color_override: Color = Color(-1.0, -1.0, -1.0), left_handed_shot: bool = false, stick_opts: Dictionary = {}) -> void:
 	for c in get_children():
 		c.queue_free()
 
@@ -60,10 +64,17 @@ func setup(team: int, is_goalie: bool = false, tape_color_override: Color = Colo
 	var accent_col := tape_color_override if tape_color_override.r >= 0.0 else GameConfig.get_team_accent(team)
 	_team_accent_col = accent_col
 
-	var shaft_mat := GameConfig.make_bubbly_material(Color(0.18, 0.24, 0.36), 0.5, 0.22)
+	var shaft_idx := clampi(int(stick_opts.get("stick_shaft_style", 0)), 0, GameConfig.STICK_SHAFT_STYLES.size() - 1)
+	var raw_shaft_col: Color = GameConfig.STICK_SHAFT_STYLES[shaft_idx]["color"]
+	var shaft_col := team_col.darkened(0.18) if raw_shaft_col.r < 0.0 else raw_shaft_col
+	var glove_idx := clampi(int(stick_opts.get("glove_style", 0)), 0, GameConfig.GLOVE_STYLES.size() - 1)
+	var raw_glove_col: Color = GameConfig.GLOVE_STYLES[glove_idx]["color"]
+	var glove_col := team_col.lightened(0.08) if raw_glove_col.r < 0.0 else raw_glove_col
+
+	var shaft_mat := GameConfig.make_bubbly_material(shaft_col, 0.55 if shaft_idx == 4 else 0.5, 0.16 if shaft_idx == 4 else 0.22)
 	var tape_mat := GameConfig.make_bubbly_material(accent_col, 0.55, 0.3)
 	_tip_tape_mat = tape_mat
-	var glove_mat := GameConfig.make_bubbly_material(team_col.lightened(0.08), 0.6, 0.24)
+	var glove_mat := GameConfig.make_bubbly_material(glove_col, 0.6, 0.24)
 	var blade_mat := GameConfig.make_bubbly_material(Color(0.98, 0.98, 1.0), 0.6, 0.16)
 
 	# Shaft angled cleanly from hands down to ice blade
@@ -122,6 +133,11 @@ func setup(team: int, is_goalie: bool = false, tape_color_override: Color = Colo
 	blade_tip.position = Vector3(-0.16 * handedness_sign, 0.09, -0.16)
 	stick_root.add_child(blade_tip)
 
+	shaft_heel = Marker3D.new()
+	shaft_heel.name = "ShaftHeel"
+	shaft_heel.position = Vector3(0.06 * handedness_sign, 0.22, 0.18)
+	stick_root.add_child(shaft_heel)
+
 
 func get_blade_world_pos() -> Vector3:
 	if blade_tip != null:
@@ -149,6 +165,8 @@ func reset_motion() -> void:
 	_poke_anim = 0.0
 	_shot_lock_timer = 0.0
 	_last_shot_time_ms = 0
+	_sweep_trip_cd = 0.0
+	_block_feed_cd = 0.0
 	_foot_poke_heat.clear()
 
 
@@ -166,7 +184,10 @@ func step_stick(
 	allow_physics: bool,
 	turbo_active: bool = false,
 	actively_skating: bool = false,
-	all_skaters: Array = []
+	all_skaters: Array = [],
+	is_crouching: bool = false,
+	crouch_blend: float = 0.0,
+	standup_pickup_guard: bool = false
 ) -> void:
 	aim_high_mode = aim_high
 	_blade_tilt_visual = lerpf(_blade_tilt_visual, 1.0 if aim_high else 0.0, clampf(delta * 14.0, 0.0, 1.0))
@@ -178,6 +199,10 @@ func step_stick(
 		_shot_lock_timer = maxf(0.0, _shot_lock_timer - delta)
 	if _cradle_sound_cd > 0.0:
 		_cradle_sound_cd = maxf(0.0, _cradle_sound_cd - delta)
+	if _sweep_trip_cd > 0.0:
+		_sweep_trip_cd = maxf(0.0, _sweep_trip_cd - delta)
+	if _block_feed_cd > 0.0:
+		_block_feed_cd = maxf(0.0, _block_feed_cd - delta)
 	if _swing_anim > 0.0:
 		_swing_anim = maxf(0.0, _swing_anim - delta * 3.8)
 	if _poke_anim > 0.0:
@@ -230,7 +255,7 @@ func step_stick(
 	var poke_fwd := sin(_poke_anim * PI) * 0.85
 
 	if stick_root != null:
-		stick_root.position = base_pos + Vector3(
+		var stand_pos := base_pos + Vector3(
 			windup_side + tremor,
 			windup_up + swing_arc * 0.24,
 			windup_back - swing_fwd - poke_fwd
@@ -239,7 +264,16 @@ func step_stick(
 		var pitch_back := -(wind_curve * 0.62 + slap_lift * 0.62) + swing_arc * 0.48
 		var swing_yaw := -(wind_curve * 1.08) * side_sign + swing_arc * 1.28 * side_sign
 		var roll_cock := -stick_offset.x * 0.22 - (wind_curve * 0.46) * side_sign + swing_arc * 0.32 * side_sign
-		stick_root.rotation = Vector3(pitch_back, swing_yaw, roll_cock)
+		var stand_rot := Vector3(pitch_back, swing_yaw, roll_cock)
+		if crouch_blend > 0.001:
+			var c_side := handedness_sign if absf(stick_offset.x) < 0.06 else (1.0 if stick_offset.x >= 0.0 else -1.0)
+			var crouch_pos := Vector3(stick_offset.x * 1.05, 0.02, -0.92 - stick_offset.y * 0.65)
+			var crouch_rot := Vector3(0.28, -stick_offset.x * 0.26, -0.98 * c_side)
+			stick_root.position = stand_pos.lerp(crouch_pos, crouch_blend)
+			stick_root.rotation = stand_rot.lerp(crouch_rot, crouch_blend)
+		else:
+			stick_root.position = stand_pos
+			stick_root.rotation = stand_rot
 		if blade_mesh != null:
 			# Visibly open the blade face when holding Aim High!
 			blade_mesh.rotation_degrees = Vector3(_blade_tilt_visual * 28.0, 74.0 if side_sign > 0.0 else -74.0, 0.0)
@@ -285,14 +319,16 @@ func step_stick(
 			_charge_dir = 1.0
 			_entered_slap_zone = false
 
-	# Soft-cradle & sticky possession physics (also stays gently cradled during shot windup if already in possession!)
+	# Soft-cradle & sticky possession physics — disabled while crouched (replaced by physical stick-on-ice barrier & RMB sweep!)
 	if can_hit_puck and _shot_lock_timer <= 0.0:
-		if is_charging:
+		if is_crouching:
+			_handle_crouch_block_physics(delta, owner_player, puck, all_skaters)
+		elif is_charging:
 			if puck.last_touch_id == int(owner_player.get("player_id")):
 				var carry_spot := owner_player.global_position + aim_forward * 1.10 + owner_player.global_transform.basis.x * (stick_offset.x * 0.65)
-				_handle_dribble_physics(delta, owner_player, puck, carry_spot, true)
+				_handle_dribble_physics(delta, owner_player, puck, carry_spot, true, all_skaters, false)
 		else:
-			_handle_dribble_physics(delta, owner_player, puck, curr_blade, false)
+			_handle_dribble_physics(delta, owner_player, puck, curr_blade, false, all_skaters, standup_pickup_guard)
 
 
 func _try_shoot_puck(owner_player: CharacterBody3D, puck: PuckController, aim_forward: Vector3, aim_pitch: float, aim_high: bool, power: float, turbo_active: bool = false, is_slap_phase: bool = false) -> void:
@@ -439,9 +475,9 @@ func _try_shoot_puck(owner_player: CharacterBody3D, puck: PuckController, aim_fo
 	if bool(owner_player.get("is_local_human")):
 		GameConfig.rumble(0.35 + power * 0.45, 0.3 + power * 0.6, 0.28 if (is_one_timer or is_perfect_slap) else 0.16)
 		if is_perfect_slap and not is_one_timer:
-			shot_quality_callout.emit("PERFECT SLAPSHOT!", Color(1.0, 0.86, 0.22))
+			action_feedback.emit("perfect", Color(1.0, 0.86, 0.22))
 		elif slap_miss_err > 0.55 and not is_one_timer:
-			shot_quality_callout.emit("WILD SLAPSHOT!", Color(1.0, 0.42, 0.26))
+			action_feedback.emit("wild", Color(1.0, 0.42, 0.26))
 
 	if is_one_timer:
 		SoundSynth.play_sfx_3d("one_timer", blade_pos, 0.5, 1.04, 38.0, 7.5)
@@ -596,8 +632,7 @@ func try_drop_pass(owner_player: CharacterBody3D, puck: PuckController, aim_forw
 	SoundSynth.play_sfx_3d("lob_pass", blade_pos, -3.0, 0.92, 26.0, 5.0)
 	if bool(owner_player.get("is_local_human")):
 		GameConfig.rumble(0.18, 0.12, 0.09)
-		var label := ("DROP PASS -> %s!" % str(best_mate.get("display_name")).to_upper()) if best_mate != null else "DROP PASS!"
-		shot_quality_callout.emit(label, Color(0.45, 0.96, 1.0))
+		action_feedback.emit("pass", Color(0.45, 0.96, 1.0))
 	return true
 
 
@@ -670,7 +705,166 @@ func execute_pass(owner_player: CharacterBody3D, puck: PuckController, target_po
 	return true
 
 
-func _handle_dribble_physics(delta: float, owner_player: CharacterBody3D, puck: PuckController, blade_pos: Vector3, while_charging: bool = false) -> void:
+func _closest_point_on_segment_2d(p: Vector2, a: Vector2, b: Vector2) -> Vector2:
+	var ab := b - a
+	var len_sq := ab.length_squared()
+	if len_sq < 0.0001:
+		return a
+	var t := clampf((p - a).dot(ab) / len_sq, 0.0, 1.0)
+	return a + ab * t
+
+
+func _handle_crouch_block_physics(_delta: float, owner_player: CharacterBody3D, puck: PuckController, all_skaters: Array) -> void:
+	if float(owner_player.get("stun_timer")) > 0.0:
+		return
+
+	var owner_id := int(owner_player.get("player_id"))
+	var owner_name := str(owner_player.get("display_name"))
+	var owner_team := int(owner_player.get("team"))
+	var owner_is_goalie := bool(owner_player.get("is_goalie"))
+
+	var tip_world := get_blade_world_pos()
+	var heel_world := shaft_heel.global_position if shaft_heel != null else (owner_player.global_position - owner_player.global_transform.basis.z * 0.65)
+	var player_fwd := -owner_player.global_transform.basis.z
+	var flat_fwd := Vector3(player_fwd.x, 0.0, player_fwd.z)
+	flat_fwd = flat_fwd.normalized() if flat_fwd.length_squared() > 0.01 else Vector3.FORWARD
+	var player_right := owner_player.global_transform.basis.x
+	var flat_right := Vector3(player_right.x, 0.0, player_right.z)
+	flat_right = flat_right.normalized() if flat_right.length_squared() > 0.01 else Vector3.RIGHT
+
+	# Build ice-level stick-on-ice segment (blade + lower shaft); extend slightly across blade width
+	var seg_a := Vector2(heel_world.x, heel_world.z)
+	var seg_b := Vector2(tip_world.x, tip_world.z)
+	var seg_dir := seg_b - seg_a
+	if seg_dir.length() > 0.05:
+		var sn := seg_dir.normalized()
+		seg_b += sn * (0.48 if owner_is_goalie else 0.36)
+		seg_a -= sn * 0.24
+	else:
+		var r2 := Vector2(flat_right.x, flat_right.z)
+		seg_a = Vector2(tip_world.x, tip_world.z) - r2 * 0.45
+		seg_b = Vector2(tip_world.x, tip_world.z) + r2 * 0.45
+
+	var puck_2d := Vector2(puck.global_position.x, puck.global_position.z)
+	var closest_stick := _closest_point_on_segment_2d(puck_2d, seg_a, seg_b)
+	var stick_dist := puck_2d.distance_to(closest_stick)
+	var max_h := 0.46 if owner_is_goalie else 0.34
+	var hit_r := PuckController.PUCK_RADIUS + (0.20 if owner_is_goalie else 0.14)
+	var hit_stick := (puck.global_position.y <= max_h) and (stick_dist <= hit_r)
+
+	# Goalie Butterfly Pad Flare: wide low-ice seal across the crease (leaves top shelf open to Aim High!)
+	var hit_butterfly_pad := false
+	if owner_is_goalie and not hit_stick and puck.global_position.y <= 0.48:
+		var pad_center := Vector2(owner_player.global_position.x, owner_player.global_position.z) + Vector2(flat_fwd.x, flat_fwd.z) * 0.34
+		var pad_half := Vector2(flat_right.x, flat_right.z) * 0.88
+		var closest_pad := _closest_point_on_segment_2d(puck_2d, pad_center - pad_half, pad_center + pad_half)
+		if puck_2d.distance_to(closest_pad) <= PuckController.PUCK_RADIUS + 0.18:
+			hit_butterfly_pad = true
+
+	var blade_flat_vel := Vector3(_blade_vel.x, 0.0, _blade_vel.z)
+	var sweep_spd := blade_flat_vel.length()
+
+	if hit_stick or hit_butterfly_pad:
+		var prev_shooter_name := puck.last_touch_name
+		var prev_shooter_team := puck.last_touch_team
+		var was_opp_puck := (prev_shooter_team >= 0 and prev_shooter_team != owner_team)
+		var was_power := puck.is_power_shot
+
+		var rel_v := Vector3(puck.linear_velocity.x - owner_player.velocity.x, 0.0, puck.linear_velocity.z - owner_player.velocity.z)
+		var incoming_spd := rel_v.length()
+		var out_vec := Vector3(puck.global_position.x - owner_player.global_position.x, 0.0, puck.global_position.z - owner_player.global_position.z)
+		var out_dir := out_vec.normalized() if out_vec.length_squared() > 0.01 else flat_fwd
+		if out_dir.dot(flat_fwd) < -0.2:
+			out_dir = flat_fwd
+
+		if hit_stick and sweep_spd > 2.2:
+			# Active RMB Stick-on-Ice Sweep: bat the puck crisply away along the sweep direction!
+			var sweep_dir := (blade_flat_vel.normalized() * 0.72 + out_dir * 0.28).normalized()
+			var launch_spd := clampf(sweep_spd * 0.85 + 3.5, 5.5, 13.5)
+			var sweep_vel := sweep_dir * launch_spd + Vector3(0.0, 0.14, 0.0)
+			puck.apply_hockey_hit(sweep_vel, randf_range(-5.0, 5.0), owner_id, owner_name, owner_team, false)
+			_shot_lock_timer = 0.22
+			SoundSynth.play_sfx_3d("poke_hit", puck.global_position, -2.0, randf_range(0.92, 1.08), 28.0, 5.5)
+			if owner_is_goalie and incoming_spd > 7.0 and owner_player.has_method("on_goalie_save_impact"):
+				owner_player.call("on_goalie_save_impact", incoming_spd, was_power)
+			if bool(owner_player.get("is_local_human")):
+				GameConfig.rumble(0.26, 0.22, 0.10)
+			if was_opp_puck and incoming_spd >= 11.5 and _block_feed_cd <= 0.0:
+				_block_feed_cd = 0.65
+				shot_blocked.emit(owner_player, prev_shooter_name, prev_shooter_team, "BUTTERFLY SAVE" if owner_is_goalie else "BLOCKED SHOT")
+			return
+
+		# Passive Stick-on-Ice / Butterfly Block: deaden & deflect without magnetizing!
+		var vn := rel_v.dot(out_dir)
+		if vn < -0.35 or incoming_spd > 1.2:
+			var rest := 0.36 if owner_is_goalie else 0.28
+			var v_n := out_dir * minf(vn, -1.2)
+			var v_t := rel_v - out_dir * vn
+			var block_vel := Vector3(owner_player.velocity.x, 0.0, owner_player.velocity.z) + v_t * 0.52 - v_n * rest + Vector3(0.0, clampf(incoming_spd * 0.04, 0.08, 0.65), 0.0)
+			puck.apply_hockey_hit(block_vel, randf_range(-4.0, 4.0), owner_id, owner_name, owner_team, false)
+			_shot_lock_timer = 0.16
+			if owner_is_goalie and incoming_spd > 6.5 and owner_player.has_method("on_goalie_save_impact"):
+				owner_player.call("on_goalie_save_impact", incoming_spd, was_power)
+			SoundSynth.play_sfx_3d("pad_save" if owner_is_goalie else "puck_deflect", puck.global_position, -2.0, randf_range(0.90, 1.08), 32.0, 6.0)
+			if bool(owner_player.get("is_local_human")):
+				GameConfig.rumble(0.24, 0.34 if incoming_spd >= 11.5 else 0.16, 0.12)
+			if was_opp_puck and incoming_spd >= 11.5 and _block_feed_cd <= 0.0:
+				_block_feed_cd = 0.65
+				shot_blocked.emit(owner_player, prev_shooter_name, prev_shooter_team, "BUTTERFLY SAVE" if owner_is_goalie else "BLOCKED SHOT")
+		return
+
+	# Reckless Crouch-Sweep Tripping Risk: fast RMB sweeps through an opponent's skates without hitting the puck!
+	if not owner_is_goalie and sweep_spd > 4.2 and _sweep_trip_cd <= 0.0 and not all_skaters.is_empty():
+		var now_ms := Time.get_ticks_msec()
+		for s in all_skaters:
+			var victim := s as CharacterBody3D
+			if victim == null or victim == owner_player or not is_instance_valid(victim):
+				continue
+			if victim.is_in_group("referee") or victim.get("is_goalie") == true:
+				continue
+			if int(victim.get("team")) == owner_team:
+				continue
+			if float(victim.get("stun_timer")) > 0.0 or int(victim.get("over_boards_phase")) > 0 or victim.get("in_penalty_box") == true:
+				continue
+			var v2 := Vector2(victim.global_position.x, victim.global_position.z)
+			var d_seg := v2.distance_to(_closest_point_on_segment_2d(v2, seg_a, seg_b))
+			if d_seg > 0.92 or absf(victim.global_position.y - owner_player.global_position.y) > 0.85:
+				continue
+			_sweep_trip_cd = 0.55
+			var vid := int(victim.get("player_id"))
+			var entry: Dictionary = _foot_poke_heat.get(vid, {"count": 0, "last_ms": 0})
+			if now_ms - int(entry["last_ms"]) > 6500:
+				entry["count"] = 0
+			entry["count"] = int(entry["count"]) + 1
+			entry["last_ms"] = now_ms
+			_foot_poke_heat[vid] = entry
+			var cnt := int(entry["count"])
+			var trip_chance := 0.12 if cnt <= 1 else (0.36 if cnt == 2 else 0.72)
+			if randf() < trip_chance:
+				entry["count"] = 0
+				_foot_poke_heat[vid] = entry
+				var slide_dir := Vector3(victim.velocity.x, 0.0, victim.velocity.z)
+				if slide_dir.length() < 1.5:
+					slide_dir = blade_flat_vel.normalized()
+				slide_dir = slide_dir.normalized() if slide_dir.length_squared() > 0.01 else Vector3.FORWARD
+				victim.velocity = slide_dir * maxf(5.2, Vector2(victim.velocity.x, victim.velocity.z).length() * 0.85) + Vector3(0.0, 2.1, 0.0)
+				victim.set("stun_timer", 1.30)
+				victim.set("knockdown_timer", 1.30)
+				var v_stick: Node = victim.get("stick")
+				if v_stick != null:
+					v_stick.call("cancel_charge")
+				var v_av: Node = victim.get("avatar")
+				if v_av != null:
+					v_av.call("trigger_squash", Vector3(1.40, 0.56, 1.40))
+				if victim.get("is_local_human") == true:
+					victim.set("_shot_kick_shake", 0.34)
+					GameConfig.rumble(0.60, 0.80, 0.25)
+				SoundSynth.play_sfx_3d("bonk", victim.global_position, -1.0, randf_range(1.04, 1.22), 30.0, 6.0)
+				trip_committed.emit(owner_player, victim, victim.global_position)
+			break
+
+
+func _handle_dribble_physics(delta: float, owner_player: CharacterBody3D, puck: PuckController, blade_pos: Vector3, while_charging: bool = false, all_skaters: Array = [], standup_pickup_guard: bool = false) -> void:
 	if float(owner_player.get("stun_timer")) > 0.0:
 		return
 
@@ -698,6 +892,22 @@ func _handle_dribble_physics(delta: float, owner_player: CharacterBody3D, puck: 
 	var dist := diff.length()
 	if dist > max_reach or puck.global_position.y > max_height:
 		return
+
+	# Stand-up pickup guard: after rising from crouch, only magnetize the puck if it's clearly right on the blade & unopposed!
+	if standup_pickup_guard and not has_possession:
+		if dist > 0.58 or puck.global_position.y > 0.34 or rel_speed > 4.5:
+			return
+		for other in all_skaters:
+			var opp := other as CharacterBody3D
+			if opp == null or opp == owner_player or not is_instance_valid(opp):
+				continue
+			if opp.is_in_group("referee") or int(opp.get("team")) == owner_team:
+				continue
+			if opp.get("in_penalty_box") == true or float(opp.get("stun_timer")) > 0.0 or int(opp.get("over_boards_phase")) > 0:
+				continue
+			var opp_d := Vector2(opp.global_position.x - puck.global_position.x, opp.global_position.z - puck.global_position.z).length()
+			if opp_d <= 2.15:
+				return
 
 	# 1. Goalie stick/pad rebound on fast incoming shots (scales directly with shot momentum & goalie freshness!)
 	if owner_is_goalie and not has_possession and rel_speed > 11.5:

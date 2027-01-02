@@ -203,7 +203,6 @@ func try_ref_pickup_puck() -> bool:
 	if mc.is_ref_mode:
 		mc._stoppage_timer = mc.STOPPAGE_REF_SETUP_TIMEOUT
 		SoundSynth.play_sfx("ui_pop", -3.0, 1.18)
-		mc._show_callout("PUCK RETRIEVED! SKATE INTO THE CORRECT FACEOFF CIRCLE!", Color(0.32, 0.94, 0.72))
 	else:
 		mc.referee.call("begin_carry_to_faceoff", mc._pending_faceoff_spot)
 	return true
@@ -216,7 +215,7 @@ func try_ref_set_faceoff_at_current_dot(auto_entered: bool = false) -> bool:
 	var max_dist := 3.45 if auto_entered else 2.85
 	if float(near_dot["dist"]) > max_dist:
 		if not auto_entered:
-			mc._show_callout("SKATE INTO A FACEOFF CIRCLE TO SET THE DRAW!", Color(1.0, 0.78, 0.28))
+			mc.trigger_ref_denied(false)
 		return false
 
 	var chosen_pos: Vector3 = near_dot["pos"]
@@ -226,9 +225,9 @@ func try_ref_set_faceoff_at_current_dot(auto_entered: bool = false) -> bool:
 		mc.ref_stats["good_calls"] = int(mc.ref_stats.get("good_calls", 0)) + 1
 		mc._add_ref_authority(0.18)
 		SoundSynth.play_sfx("ui_pop", -2.0, 1.25)
-		mc._show_callout("CORRECT FACEOFF SPOT: %s!" % chosen_label, Color(0.28, 0.96, 0.68))
+		mc.trigger_ref_success_pulse()
 	else:
-		mc._apply_ref_bad_call("WRONG FACEOFF SPOT! SHOULD BE %s!" % mc._pending_faceoff_label)
+		mc._apply_ref_bad_call("WRONG SPOT")
 
 	mc._stoppage_chosen_spot = chosen_pos
 	mc._stoppage_chosen_label = chosen_label
@@ -251,7 +250,6 @@ func begin_ref_timeout_fade(spot: Vector3, spot_label: String, caption: String) 
 	mc._ref_fade_label = spot_label
 	mc._ref_fade_caption = caption
 	mc.ref_stats["missed_calls"] = int(mc.ref_stats.get("missed_calls", 0)) + 1
-	mc._show_callout(caption, Color(1.0, 0.56, 0.28))
 
 
 func step_ref_timeout_fade(delta: float) -> void:
@@ -448,13 +446,12 @@ func issue_faceoff_warning(offender: PlayerController, violation: Dictionary, by
 	mc._faceoff_delay_timer = 0.0
 	mc._stoppage_lineup_timer = 1.85
 	mc._faceoff_delay_active = false
-	var vlabel := str(violation.get("label", "FACEOFF VIOLATION"))
 	if by_player_ref:
 		mc.ref_stats["good_calls"] = int(mc.ref_stats.get("good_calls", 0)) + 1
 		mc._add_ref_authority(0.12)
-		mc._show_callout("FACEOFF WARNING (%s): %s WAVED OUT!" % [vlabel, offender.display_name.to_upper()], Color(0.32, 0.96, 0.80))
-	else:
-		mc._show_callout("⚠ FACEOFF WARNING (%s): %s — NEXT VIOLATION IS A 2-MIN MINOR!" % [vlabel, offender.display_name.to_upper()], Color(1.0, 0.72, 0.22))
+		mc.trigger_ref_success_pulse()
+	if mc.hud != null:
+		mc.hud.add_kill_feed_entry("REFEREE", GameConfig.TEAM_REFEREE, offender.display_name, offender.team, "FACEOFF WARN")
 
 
 func try_ref_start_faceoff_as_is() -> bool:
@@ -462,14 +459,14 @@ func try_ref_start_faceoff_as_is() -> bool:
 		return false
 	if not mc._faceoff_delay_active:
 		# Still inside players' lineup opportunity window -> prevent premature puck drop!
-		mc._show_callout("WAIT FOR PLAYERS TO LINE UP! (%d/%d READY — %.1fs)" % [mc._faceoff_ready_count, mc._faceoff_total_count, maxf(0.0, mc._stoppage_lineup_timer)], Color(0.45, 0.94, 1.0))
+		mc.trigger_ref_denied(false)
 		return false
 	var unready_n: int = mc._faceoff_unready_skaters.size()
 	var orders := assign_dynamic_faceoff_slots(mc._stoppage_chosen_spot)
 	commit_live_faceoff(mc._stoppage_chosen_spot, mc._stoppage_chosen_label, orders)
 	mc._begin_faceoff_drop(true)
-	if unready_n > 0:
-		mc._show_callout("PLAY STARTED AS-IS! (%d NOT IN POSITION!)" % unready_n, Color(1.0, 0.80, 0.24))
+	if unready_n > 0 and mc.hud != null:
+		mc.hud.add_kill_feed_entry("REFEREE", GameConfig.TEAM_REFEREE, "STARTED AS-IS", GameConfig.TEAM_SPECTATOR, "PLAY ON")
 	return true
 
 
@@ -478,18 +475,18 @@ func try_ref_enforce_faceoff_rule() -> String:
 	if mc.phase != mc.Phase.STOPPAGE or mc.stoppage_stage != mc.StoppageStage.LINEUP_WAIT or not mc._faceoff_delay_active:
 		return ""
 	if not mc.can_ref_initiate_call(mc.local_ref_idx):
-		mc._show_callout("PARTNER REF MAKING CALL — STAND BY (NO INTERFERENCE)!", Color(1.0, 0.72, 0.24))
+		mc.trigger_ref_denied(false)
 		return ""
 	if not mc.penalties_enabled or mc._faceoff_unready_skaters.is_empty():
 		return ""
 	if mc.ref_manual_meter < mc.REF_AUTH_FACEOFF_WARN:
-		mc._show_callout("NEED 35%% AUTHORITY FOR FACEOFF WARNING (65%%/85%% FOR 2-MIN MINOR) — CLIMBING (%d%%)!" % int(round(mc.ref_manual_meter * 100.0)), Color(1.0, 0.62, 0.28))
+		mc.trigger_ref_denied(true)
 		return ""
 
 	# If ref aims directly at a skater who IS legally in position -> Bad Call!
 	var aimed: PlayerController = mc.referee.call("get_aimed_skater", mc._skaters_cache, 42.0) as PlayerController if (mc.referee != null and is_instance_valid(mc.referee)) else null
 	if aimed != null and not aimed.is_goalie and not mc._faceoff_violations.has(aimed.player_id):
-		mc._apply_ref_bad_call("BAD CALL — %s WAS LEGALLY IN POSITION!" % aimed.display_name.to_upper())
+		mc._apply_ref_bad_call("LEGAL POSITION")
 		return ""
 
 	var target_info := pick_faceoff_violation_target()
@@ -507,7 +504,7 @@ func try_ref_enforce_faceoff_rule() -> String:
 		if mc.call_penalty(reason, offender, false, false, true):
 			mc._record_ref_penalty_called(offender.team)
 			mc.ref_stats["good_calls"] = int(mc.ref_stats.get("good_calls", 0)) + 1
-			mc._show_callout("%s (2-MIN MINOR) CALLED ON %s!" % [reason, offender.display_name.to_upper()], Color(0.28, 0.96, 0.68))
+			mc.trigger_ref_success_pulse()
 			return "penalty"
 		return ""
 
@@ -619,18 +616,13 @@ func step_stoppage_setup(delta: float, skater_list: Array) -> void:
 				# Grace opportunity window: BOTH teams get a fair chance to line up legally, preventing early puck drop!
 				mc._stoppage_lineup_timer = maxf(0.0, mc._stoppage_lineup_timer - delta)
 				if mc.is_ref_mode and (Input.is_action_just_pressed("shoot") or Input.is_action_just_pressed("aim_high") or mc._vr_ref_trig_just):
-					mc._show_callout("WAIT FOR FAIR FACEOFF LINEUP! (%d/%d READY — %.1fs)" % [mc._faceoff_ready_count, mc._faceoff_total_count, mc._stoppage_lineup_timer], Color(0.45, 0.94, 1.0))
+					mc.trigger_ref_denied(false)
 				return
 
 			# Grace expired while one or more players are violating faceoff alignment (encroaching / offside / delaying)!
 			if not mc._faceoff_delay_active:
 				mc._faceoff_delay_active = true
 				mc._faceoff_delay_timer = 0.0
-				if mc.is_ref_mode:
-					mc._show_callout("FACEOFF VIOLATION! AUTHORITY CLIMBING — [%s] WARN (35%%) / MINOR (65%%/85%%)  •  [%s] START AS-IS" % [GameConfig.get_glyph("free_stick"), GameConfig.get_glyph("shoot")], Color(1.0, 0.80, 0.24))
-				else:
-					var has_encroach: bool = not mc._faceoff_cherry_pickers.is_empty()
-					mc._show_callout("⚠ FACEOFF ENCROACHMENT! GET OUTSIDE CIRCLE & ONSIDE!" if has_encroach else "GET IN POSITION! REF ABOUT TO START PLAY AS-IS!", Color(1.0, 0.42, 0.30) if has_encroach else Color(1.0, 0.78, 0.24))
 
 			mc._faceoff_delay_timer += delta
 			if mc.is_ref_mode:

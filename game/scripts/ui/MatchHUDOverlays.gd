@@ -238,14 +238,16 @@ func build_pause_menu() -> void:
 	)
 	vb.add_child(hud._host_pause_btn)
 
-	var lob_btn := Button.new()
-	lob_btn.text = "BACK TO LOBBY"
-	UIStyle.style_button(lob_btn, Color(0.24, 0.68, 1.0))
-	lob_btn.pressed.connect(func() -> void:
+	hud._pause_lobby_btn = Button.new()
+	hud._pause_lobby_btn.text = "BACK TO LOBBY"
+	UIStyle.style_button(hud._pause_lobby_btn, Color(0.24, 0.68, 1.0))
+	hud._pause_lobby_btn.pressed.connect(func() -> void:
+		if NetworkManager.is_online and not NetworkManager.is_host:
+			return
 		SoundSynth.play_sfx("ui_pop")
 		hud.lobby_requested.emit()
 	)
-	vb.add_child(lob_btn)
+	vb.add_child(hud._pause_lobby_btn)
 
 	var menu_btn := Button.new()
 	menu_btn.text = "MAIN MENU"
@@ -345,7 +347,19 @@ func build_pause_menu() -> void:
 	)
 	lvb.add_child(hud._live_watch_btn)
 
-	# Host-only anti-grief controls & manual Ref assignment roster!
+	# Quick Voice Channel Toggle (available to ALL online players mid-match!)
+	hud._live_voice_channel_btn = Button.new()
+	hud._live_voice_channel_btn.name = "LiveVoiceChannelButton"
+	hud._live_voice_channel_btn.text = "Voice: ALL PROXIMITY"
+	UIStyle.style_button(hud._live_voice_channel_btn, Color(0.20, 0.66, 0.78), Color.WHITE, 12)
+	hud._live_voice_channel_btn.pressed.connect(func() -> void:
+		SoundSynth.play_sfx("ui_pop")
+		VoiceChatManager.set_team_only(not GameConfig.voice_team_only)
+		refresh_live_session_panel()
+	)
+	lvb.add_child(hud._live_voice_channel_btn)
+
+	# Host-only anti-grief controls
 	hud._live_host_box = VBoxContainer.new()
 	hud._live_host_box.name = "LiveHostControlsBox"
 	hud._live_host_box.add_theme_constant_override("separation", 6)
@@ -355,7 +369,7 @@ func build_pause_menu() -> void:
 	hud._live_host_box.add_child(hdiv)
 
 	var h_lbl := Label.new()
-	h_lbl.text = "HOST PERMISSIONS & REF ASSIGNMENT"
+	h_lbl.text = "HOST PERMISSIONS"
 	h_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	h_lbl.add_theme_font_size_override("font_size", 12)
 	h_lbl.add_theme_color_override("font_color", Color(0.86, 0.44, 0.14))
@@ -379,9 +393,20 @@ func build_pause_menu() -> void:
 	)
 	hud._live_host_box.add_child(hud._live_host_open_ref_btn)
 
+	# Player Roster (visible to all online players for per-player Mute; Host also sees Assign/Remove Ref)
+	var r_div := HSeparator.new()
+	lvb.add_child(r_div)
+
+	var r_lbl := Label.new()
+	r_lbl.text = "PLAYERS & VOICE MUTE"
+	r_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	r_lbl.add_theme_font_size_override("font_size", 12)
+	r_lbl.add_theme_color_override("font_color", Color(0.16, 0.48, 0.80))
+	lvb.add_child(r_lbl)
+
 	var r_scroll := ScrollContainer.new()
 	r_scroll.custom_minimum_size = Vector2(0, 110)
-	hud._live_host_box.add_child(r_scroll)
+	lvb.add_child(r_scroll)
 
 	hud._live_host_roster_list = VBoxContainer.new()
 	hud._live_host_roster_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -430,6 +455,16 @@ func refresh_live_session_panel() -> void:
 		hud._live_join_ref_btn.disabled = not can_ref
 		hud._live_join_ref_btn.text = ("JOIN AS REFEREE (%d/%d)" % [int(c["refs"]), max_refs]) if (allow_open_ref or NetworkManager.is_host) else "REFS: HOST ASSIGNS ONLY"
 
+	if hud._live_voice_channel_btn != null:
+		hud._live_voice_channel_btn.visible = NetworkManager.is_online
+		hud._live_voice_channel_btn.text = "Voice: %s" % ("TEAM CHAT ONLY" if GameConfig.voice_team_only else "ALL PROXIMITY")
+		UIStyle.style_button(
+			hud._live_voice_channel_btn,
+			Color(0.24, 0.54, 0.94) if GameConfig.voice_team_only else Color(0.20, 0.66, 0.78),
+			Color.WHITE,
+			12
+		)
+
 	if hud._live_host_box != null:
 		hud._live_host_box.visible = NetworkManager.is_host
 		if NetworkManager.is_host:
@@ -437,33 +472,49 @@ func refresh_live_session_panel() -> void:
 				hud._live_host_midgame_btn.text = "Mid-Game Team Join: %s" % ("ON" if allow_mg else "OFF (Watchers Only)")
 			if hud._live_host_open_ref_btn != null:
 				hud._live_host_open_ref_btn.text = "Ref Access: %s" % ("OPEN" if allow_open_ref else "HOST ASSIGNS (Safe)")
-			if hud._live_host_roster_list != null:
-				for ch in hud._live_host_roster_list.get_children():
-					ch.queue_free()
-				for p in NetworkManager.room_players:
-					var p_id := int(p.get("peerId", -1))
-					var p_tm := int(p.get("team", GameConfig.TEAM_SPECTATOR))
-					var is_r := (p_tm == GameConfig.TEAM_REFEREE)
-					var row := HBoxContainer.new()
-					row.add_theme_constant_override("separation", 6)
-					var nl := Label.new()
-					var tag := "[REF] " if is_r else ("[SPEC] " if p_tm == GameConfig.TEAM_SPECTATOR else ("[G] " if bool(p.get("isGoalie", false)) else ""))
-					nl.text = tag + str(p.get("name", "Player"))
-					nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-					nl.clip_text = true
-					nl.add_theme_font_size_override("font_size", 12)
-					nl.add_theme_color_override("font_color", Color(0.16, 0.24, 0.38))
-					row.add_child(nl)
 
-					var rbtn := Button.new()
-					rbtn.text = "REMOVE REF" if is_r else "ASSIGN REF"
-					UIStyle.style_button(rbtn, Color(0.86, 0.34, 0.34) if is_r else Color(0.20, 0.24, 0.34), Color.WHITE if is_r else Color(1.0, 0.88, 0.30), 11)
-					rbtn.pressed.connect(func() -> void:
-						SoundSynth.play_sfx("whistle" if not is_r else "ui_pop", -5.0, 1.1)
-						hud.host_assign_ref_requested.emit(p_id, not is_r)
-					)
-					row.add_child(rbtn)
-					hud._live_host_roster_list.add_child(row)
+	if hud._live_host_roster_list != null:
+		for ch in hud._live_host_roster_list.get_children():
+			ch.queue_free()
+		for p in NetworkManager.room_players:
+			var p_id := int(p.get("peerId", -1))
+			var p_tm := int(p.get("team", GameConfig.TEAM_SPECTATOR))
+			var is_r := (p_tm == GameConfig.TEAM_REFEREE)
+			var is_me := (p_id == NetworkManager.local_peer_id)
+			var row := HBoxContainer.new()
+			row.add_theme_constant_override("separation", 4)
+			var nl := Label.new()
+			var spk_tag := "((•)) " if (not is_me and VoiceChatManager.is_peer_speaking(p_id)) else ""
+			var tag := "[REF] " if is_r else ("[SPEC] " if p_tm == GameConfig.TEAM_SPECTATOR else ("[G] " if bool(p.get("isGoalie", false)) else ""))
+			nl.text = spk_tag + tag + str(p.get("name", "Player"))
+			nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			nl.clip_text = true
+			nl.add_theme_font_size_override("font_size", 12)
+			nl.add_theme_color_override("font_color", Color(0.10, 0.62, 0.56) if not spk_tag.is_empty() else Color(0.16, 0.24, 0.38))
+			row.add_child(nl)
+
+			if NetworkManager.is_online and not is_me:
+				var is_muted := VoiceChatManager.is_peer_muted(p_id)
+				var mbtn := Button.new()
+				mbtn.text = "UNMUTE" if is_muted else "MUTE"
+				UIStyle.style_button(mbtn, Color(0.84, 0.30, 0.36) if is_muted else Color(0.46, 0.56, 0.70), Color.WHITE, 10)
+				mbtn.pressed.connect(func() -> void:
+					SoundSynth.play_sfx("ui_pop", -6.0)
+					VoiceChatManager.toggle_peer_muted(p_id)
+					refresh_live_session_panel()
+				)
+				row.add_child(mbtn)
+
+			if NetworkManager.is_host:
+				var rbtn := Button.new()
+				rbtn.text = "NO REF" if is_r else "REF"
+				UIStyle.style_button(rbtn, Color(0.86, 0.34, 0.34) if is_r else Color(0.20, 0.24, 0.34), Color.WHITE if is_r else Color(1.0, 0.88, 0.30), 10)
+				rbtn.pressed.connect(func() -> void:
+					SoundSynth.play_sfx("whistle" if not is_r else "ui_pop", -5.0, 1.1)
+					hud.host_assign_ref_requested.emit(p_id, not is_r)
+				)
+				row.add_child(rbtn)
+			hud._live_host_roster_list.add_child(row)
 
 
 func build_settings_overlay() -> void:
@@ -566,6 +617,7 @@ func select_help_tab(role: String) -> void:
 	var g_shoot := GameConfig.get_glyph("shoot")
 	var g_dangle := GameConfig.get_glyph("free_stick")
 	var g_poke := GameConfig.get_glyph("poke_check")
+	var g_crouch := GameConfig.get_glyph("crouch")
 	var g_high := GameConfig.get_glyph("aim_high_alt")
 	var g_dash := GameConfig.get_glyph("dash")
 	var g_pass := GameConfig.get_glyph("call_pass")
@@ -590,11 +642,13 @@ func select_help_tab(role: String) -> void:
 	elif role == "goalie":
 		hud._help_body_lbl.text = "GOALIE CREASE CONTROLS%s\n\n" % mode_hdr \
 			+ "• Skate Crease: %s  |  Look: %s\n" % [g_move, g_look] \
+			+ "• Butterfly Crouch (Stick-on-Ice): Hold %s (+ Hold %s to Sweep!) — seals low ice (drains Stamina)\n" % [g_crouch, g_dangle] \
 			+ "• Directional Dive: %s (spends Stamina to lunge across the crease!)\n" % g_high \
 			+ "• Cover / Freeze Puck: %s (forces a whistle & faceoff when Referee is ON)\n" % (g_poke if GameConfig.using_controller else "F or Q") \
 			+ "• Clear / Pass Puck: %s  |  Camera Toggle (1st/3rd): %s\n" % [g_shoot, g_cam] \
 			+ "• Stamina Bar (Bottom-Right): Saves, dives & pressure drain it; below 25% you\n" \
-			+ "  sweat profusely and actions feel laboured until stamina recharges!"
+			+ "  sweat profusely and actions feel laboured until stamina recharges!\n" \
+			+ "• Proximity Voice Chat: Hold %s (Push-to-Talk)  |  %s (Mute Mic)" % [GameConfig.get_glyph("voice_ptt"), GameConfig.get_glyph("voice_mute")]
 	elif role == "referee":
 		hud._help_body_lbl.text = "REFEREE (REF MODE) CONTROLS%s\n\n" % mode_hdr \
 			+ "• Skate: %s  |  Catch-Up Boost: %s (longer tank, smooth ramp)\n" % [g_move, g_dash] \
@@ -612,13 +666,15 @@ func select_help_tab(role: String) -> void:
 			+ "  the offender with %s / %s (or %s for no penalty)!\n" % [g_shoot, g_ref_wheel, g_ref_nopen] \
 			+ "• Manual Penalty Wheel (%s >= 55%% Auth): Different penalties cost 55%%-95%% Authority;\n" % g_ref_wheel \
 			+ "  valid manual calls grant a fast Authority regen boost afterwards, incorrect calls don't!\n" \
-			+ "• 5v5 Two-Ref Crew: Authority regen is halved; refs cannot interfere with each other's active calls."
+			+ "• 5v5 Two-Ref Crew: Authority regen is halved; refs cannot interfere with each other's active calls.\n" \
+			+ "• Proximity Voice Chat: Hold %s (Push-to-Talk)  |  %s (Mute Mic)" % [GameConfig.get_glyph("voice_ptt"), GameConfig.get_glyph("voice_mute")]
 	else:
 		hud._help_body_lbl.text = "SKATER CONTROLS%s\n\n" % mode_hdr \
 			+ "• Skate & Carve: %s  |  Look: %s\n" % [g_move, g_look] \
 			+ "• Charged Shot & One-Timers: Hold %s (charge faster when gliding/standing!)\n" % g_shoot \
 			+ "• Cancel Charged Shot / Free-Stick Dangle: %s\n" % g_dangle \
 			+ "• Poke Check: Quick-tap %s (without puck) or %s (watch feet to avoid Tripping!)\n" % [g_shoot, g_poke] \
+			+ "• Crouch / Stick-on-Ice Block: Hold %s (+ Hold %s to Sweep!) — blocks lanes (drains Stamina)\n" % [g_crouch, g_dangle] \
 			+ "• Aim High / Elevate Shot: Hold %s  |  Body Check: %s\n" % [g_high, g_dash] \
 			+ "• Stamina Dial (Bottom-Right): Checks, shots & pokes spend Stamina (Drop Passes are free!)\n" \
 			+ "• Drop Pass: %s  |  Call for Pass: %s  |  Camera: %s\n" % [g_drop_p, g_pass, g_cam] \
@@ -697,15 +753,17 @@ func build_game_over_overlay() -> void:
 	)
 	btn_row.add_child(hud._rematch_btn)
 
-	var lob_btn := Button.new()
-	lob_btn.text = "RETURN TO LOBBY"
-	lob_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	UIStyle.style_button(lob_btn, Color(0.22, 0.72, 1.0))
-	lob_btn.pressed.connect(func() -> void:
+	hud._gameover_lobby_btn = Button.new()
+	hud._gameover_lobby_btn.text = "RETURN TO LOBBY"
+	hud._gameover_lobby_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UIStyle.style_button(hud._gameover_lobby_btn, Color(0.22, 0.72, 1.0))
+	hud._gameover_lobby_btn.pressed.connect(func() -> void:
+		if NetworkManager.is_online and not NetworkManager.is_host:
+			return
 		SoundSynth.play_sfx("ui_pop")
 		hud.lobby_requested.emit()
 	)
-	btn_row.add_child(lob_btn)
+	btn_row.add_child(hud._gameover_lobby_btn)
 
 	var menu_btn := Button.new()
 	menu_btn.text = "MAIN MENU"

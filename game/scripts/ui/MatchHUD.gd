@@ -67,14 +67,14 @@ var _last_spec_title: String = ""
 var _last_spec_hint: String = ""
 var _is_spectator_hud: bool = false
 
-var _callout_lbl: Label
-var _callout_timer: float = 0.0
 var _kill_feed_box: VBoxContainer
 var _kill_feed_entries: Array[Dictionary] = []
+var _ref_auth_denied_timer: float = 0.0
 
 var _pause_overlay: Control
 var _resume_btn: Button
 var _host_pause_btn: Button
+var _pause_lobby_btn: Button
 var _host_paused_badge: PanelContainer
 var _live_session_card: PanelContainer
 var _live_role_status_lbl: Label
@@ -84,6 +84,7 @@ var _live_join_coral_sk_btn: Button
 var _live_join_coral_g_btn: Button
 var _live_join_ref_btn: Button
 var _live_watch_btn: Button
+var _live_voice_channel_btn: Button
 var _live_host_box: VBoxContainer
 var _live_host_midgame_btn: Button
 var _live_host_open_ref_btn: Button
@@ -119,6 +120,7 @@ var _gameover_stats_box: VBoxContainer
 var _gameover_ref_card: PanelContainer
 var _gameover_ref_lbl: Label
 var _rematch_btn: Button
+var _gameover_lobby_btn: Button
 var _replay_pill: PanelContainer
 var _replay_title_lbl: Label
 var _replay_sub_lbl: Label
@@ -150,12 +152,20 @@ var _intro_skip_lbl: Label
 var _fade_curtain: ColorRect
 var _fade_lbl: Label
 var _penalty_wheel: PenaltyWheel
+var _voice_hud_box: VBoxContainer
+var _voice_mic_pill: PanelContainer
+var _voice_mic_pill_sb: StyleBoxFlat
+var _voice_mic_lbl: Label
+var _voice_speakers_box: VBoxContainer
+var _last_voice_mic_key: String = ""
+var _last_voice_speakers_key: String = ""
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_overlays = MatchHUDOverlaysScript.new(self)
 	_build_hud()
+	_build_voice_hud()
 	_build_penalty_wheel()
 	_build_intro_overlay()
 	_build_pause_menu()
@@ -194,10 +204,14 @@ func _refresh_dynamic_glyph_labels() -> void:
 
 
 func _process(delta: float) -> void:
-	if _callout_timer > 0.0:
-		_callout_timer = maxf(0.0, _callout_timer - delta)
-		if _callout_timer <= 0.0 and _callout_lbl != null:
-			_callout_lbl.visible = false
+	if _ref_auth_denied_timer > 0.0:
+		_ref_auth_denied_timer = maxf(0.0, _ref_auth_denied_timer - delta)
+		if _ref_meter_holder != null:
+			if _ref_auth_denied_timer > 0.0:
+				var f := clampf(_ref_auth_denied_timer / 0.35, 0.0, 1.0)
+				_ref_meter_holder.modulate = Color(1.0, 1.0 - 0.55 * f, 1.0 - 0.62 * f, 1.0)
+			else:
+				_ref_meter_holder.modulate = Color.WHITE
 	if _shot_meter_fade > 0.0 and _shot_meter_holder != null:
 		_shot_meter_fade = maxf(0.0, _shot_meter_fade - delta)
 		_shot_meter_holder.modulate.a = clampf(_shot_meter_fade / 0.24, 0.0, 1.0)
@@ -214,6 +228,120 @@ func _process(delta: float) -> void:
 			_kill_feed_entries.remove_at(i)
 		elif rem < 0.7:
 			node.modulate.a = clampf(rem / 0.7, 0.0, 1.0)
+	_refresh_voice_hud()
+
+
+func _build_voice_hud() -> void:
+	_voice_hud_box = VBoxContainer.new()
+	_voice_hud_box.name = "VoiceHUDContainer"
+	_voice_hud_box.anchor_left = 0.0
+	_voice_hud_box.anchor_right = 0.0
+	_voice_hud_box.anchor_top = 1.0
+	_voice_hud_box.anchor_bottom = 1.0
+	_voice_hud_box.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_voice_hud_box.offset_left = 20
+	_voice_hud_box.offset_right = 270
+	_voice_hud_box.offset_top = -150
+	_voice_hud_box.offset_bottom = -20
+	_voice_hud_box.alignment = BoxContainer.ALIGNMENT_END
+	_voice_hud_box.add_theme_constant_override("separation", 6)
+	_voice_hud_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_voice_hud_box.visible = false
+	add_child(_voice_hud_box)
+
+	_voice_speakers_box = VBoxContainer.new()
+	_voice_speakers_box.name = "VoiceSpeakersBox"
+	_voice_speakers_box.add_theme_constant_override("separation", 4)
+	_voice_speakers_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_voice_hud_box.add_child(_voice_speakers_box)
+
+	_voice_mic_pill = PanelContainer.new()
+	_voice_mic_pill.name = "VoiceMicPill"
+	_voice_mic_pill_sb = UIStyle.make_panel(Color(0.08, 0.14, 0.24, 0.78), Color(0.32, 0.78, 0.96, 0.85), 14, 2)
+	_voice_mic_pill_sb.content_margin_left = 12
+	_voice_mic_pill_sb.content_margin_right = 12
+	_voice_mic_pill_sb.content_margin_top = 6
+	_voice_mic_pill_sb.content_margin_bottom = 6
+	_voice_mic_pill.add_theme_stylebox_override("panel", _voice_mic_pill_sb)
+	_voice_mic_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_voice_hud_box.add_child(_voice_mic_pill)
+
+	_voice_mic_lbl = Label.new()
+	_voice_mic_lbl.name = "VoiceMicLabel"
+	_voice_mic_lbl.text = "[T] VOICE: ALL"
+	_voice_mic_lbl.add_theme_font_size_override("font_size", 12)
+	_voice_mic_lbl.add_theme_color_override("font_color", Color.WHITE)
+	_voice_mic_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_voice_mic_pill.add_child(_voice_mic_lbl)
+
+
+func _refresh_voice_hud() -> void:
+	if _voice_hud_box == null:
+		return
+	var show_voice := NetworkManager.is_online and GameConfig.voice_enabled
+	_voice_hud_box.visible = show_voice
+	if not show_voice:
+		return
+
+	var tx := VoiceChatManager.is_local_transmitting()
+	var chan_tag := "TEAM" if GameConfig.voice_team_only else ("ALL • STOPPAGE" if (VoiceChatManager.is_spatial_active and not VoiceChatManager.is_live_play) else "ALL")
+	var mic_txt := ""
+	var border_col := Color(0.32, 0.78, 0.96, 0.80)
+	var bg_col := Color(0.08, 0.14, 0.24, 0.74)
+	if VoiceChatManager.is_spatial_active and VoiceChatManager.is_local_spectator:
+		mic_txt = "VOICE: SPECTATOR (LISTEN ONLY)"
+		border_col = Color(0.62, 0.72, 0.86, 0.75)
+	elif GameConfig.voice_mic_muted:
+		mic_txt = "MIC MUTED  [%s]" % GameConfig.get_glyph("voice_mute")
+		border_col = Color(0.92, 0.34, 0.38, 0.90)
+	elif tx:
+		mic_txt = "((•)) TALKING  •  %s" % chan_tag
+		border_col = Color(0.24, 0.96, 0.68, 1.0)
+		bg_col = Color(0.08, 0.28, 0.26, 0.88)
+	elif GameConfig.voice_mode == "open":
+		mic_txt = "OPEN MIC  •  %s  [%s MUTE]" % [chan_tag, GameConfig.get_glyph("voice_mute")]
+	else:
+		mic_txt = "[%s] PTT  •  %s" % [GameConfig.get_glyph("voice_ptt"), chan_tag]
+
+	var mic_key := "%s|%d" % [mic_txt, 1 if tx else 0]
+	if mic_key != _last_voice_mic_key:
+		_last_voice_mic_key = mic_key
+		_voice_mic_lbl.text = mic_txt
+		_voice_mic_pill_sb.border_color = border_col
+		_voice_mic_pill_sb.bg_color = bg_col
+
+	var speakers := VoiceChatManager.get_speaking_peers()
+	var spk_key := ""
+	for sid in speakers:
+		spk_key += "%d," % sid
+	if spk_key != _last_voice_speakers_key:
+		_last_voice_speakers_key = spk_key
+		for c in _voice_speakers_box.get_children():
+			c.queue_free()
+		for sid in speakers:
+			var pname := "Player"
+			var pteam := GameConfig.TEAM_SPECTATOR
+			for rp in NetworkManager.room_players:
+				if int(rp.get("peerId", -1)) == sid:
+					pname = str(rp.get("name", "Player"))
+					pteam = int(rp.get("team", GameConfig.TEAM_SPECTATOR))
+					break
+			var tag_col := GameConfig.get_team_color(pteam)
+			var sp := PanelContainer.new()
+			var sbs := UIStyle.make_panel(Color(0.06, 0.12, 0.22, 0.82), tag_col, 10, 2)
+			sbs.content_margin_left = 10
+			sbs.content_margin_right = 10
+			sbs.content_margin_top = 4
+			sbs.content_margin_bottom = 4
+			sp.add_theme_stylebox_override("panel", sbs)
+			sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			var sl := Label.new()
+			sl.text = "((•))  %s" % pname
+			sl.add_theme_font_size_override("font_size", 12)
+			sl.add_theme_color_override("font_color", tag_col.lightened(0.35))
+			sl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			sp.add_child(sl)
+			_voice_speakers_box.add_child(sp)
 
 
 func update_hud(
@@ -325,16 +453,15 @@ func update_screen_indicators(puck_data: Dictionary, teammates_data: Array) -> v
 		_indicators.set_indicator_data(puck_data, teammates_data)
 
 
-func show_banner(title: String, subtitle: String, _accent: Color, _duration: float = 2.0) -> void:
-	# Large center banner removed — route any legacy banner calls into the kill feed.
-	add_kill_feed_entry(title.trim_suffix("!"), GameConfig.TEAM_SPECTATOR, subtitle, GameConfig.TEAM_SPECTATOR, "MATCH")
+func trigger_reticle_pulse(color: Color, kind: String = "success") -> void:
+	if _reticle != null:
+		_reticle.trigger_action_pulse(color, kind)
 
 
-func show_callout(text: String, color: Color) -> void:
-	_callout_lbl.text = text
-	_callout_lbl.add_theme_color_override("font_color", color)
-	_callout_lbl.visible = true
-	_callout_timer = 1.45
+func trigger_ref_auth_denied() -> void:
+	_ref_auth_denied_timer = 0.35
+	if _ref_meter_holder != null:
+		_ref_meter_holder.modulate = Color(1.0, 0.45, 0.38, 1.0)
 
 
 func add_kill_feed_entry(checker_name: String, checker_team: int, victim_name: String, victim_team: int, hit_type: String = "CHECKED") -> void:
@@ -349,6 +476,16 @@ func add_kill_feed_entry(checker_name: String, checker_team: int, victim_name: S
 		accent = Color(0.28, 0.94, 0.74)
 	elif hit_type == "PENALTY OVER" or hit_type == "ALL 5 HIT!":
 		accent = Color(0.32, 0.94, 0.72)
+	elif hit_type == "SAVE" or hit_type == "TRAP & CLEAR":
+		accent = Color(0.28, 0.94, 1.0)
+	elif hit_type == "PLAY ON" or hit_type == "WARNING" or hit_type == "FACEOFF WARN":
+		accent = Color(0.32, 0.96, 0.80)
+	elif hit_type.begins_with("HIT "):
+		accent = Color(1.0, 0.86, 0.24)
+	elif hit_type == "ROLE" or hit_type == "ROOM":
+		accent = Color(0.50, 0.88, 1.0)
+	elif hit_type == "DENIED":
+		accent = Color(1.0, 0.54, 0.30)
 	elif hit_type == "PP RELEASED":
 		accent = Color(1.0, 0.86, 0.24)
 	elif hit_type == "CREDIBILITY LOST":
@@ -423,14 +560,24 @@ func set_pause_visible(show_pause: bool) -> void:
 		_pause_overlay.visible = show_pause
 		if show_pause:
 			refresh_live_session_panel()
+			_refresh_pause_lobby_button()
 			if _resume_btn != null:
 				_resume_btn.grab_focus()
 		else:
 			set_settings_visible(false)
 
 
+func _refresh_pause_lobby_button() -> void:
+	if _pause_lobby_btn == null:
+		return
+	var is_guest_online := NetworkManager.is_online and not NetworkManager.is_host
+	_pause_lobby_btn.disabled = is_guest_online
+	_pause_lobby_btn.text = "BACK TO LOBBY (HOST ONLY)" if is_guest_online else "BACK TO LOBBY"
+
+
 func refresh_live_session_panel() -> void:
 	_overlays.refresh_live_session_panel()
+	_refresh_pause_lobby_button()
 
 func set_host_pause_state(is_online_host: bool, world_paused: bool) -> void:
 	if _host_pause_btn != null:
@@ -798,6 +945,25 @@ func set_intro_overlay(
 		_intro_card_sb.border_color = accent
 	if _intro_skip_lbl != null:
 		_intro_skip_lbl.text = "[%s] SKIP INTRO" % GameConfig.get_glyph("skip")
+		_intro_skip_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.36))
+
+
+func set_intro_skip_vote_status(votes: int, needed: int, total: int, local_voted: bool, is_spectator_view: bool) -> void:
+	if _intro_skip_lbl == null:
+		return
+	var g_skip := GameConfig.get_glyph("skip")
+	if not NetworkManager.is_online or total <= 1:
+		_intro_skip_lbl.text = "[%s] SKIP INTRO" % g_skip
+		_intro_skip_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.36))
+	elif is_spectator_view:
+		_intro_skip_lbl.text = "INTRO SKIP VOTE: %d/%d NEEDED (SPECTATORS CANNOT VOTE)" % [votes, needed]
+		_intro_skip_lbl.add_theme_color_override("font_color", Color(0.76, 0.84, 0.94))
+	elif local_voted:
+		_intro_skip_lbl.text = "✓ VOTED TO SKIP INTRO  (%d/%d NEEDED)" % [votes, needed]
+		_intro_skip_lbl.add_theme_color_override("font_color", Color(0.28, 0.94, 0.68))
+	else:
+		_intro_skip_lbl.text = "[%s] VOTE TO SKIP INTRO  (%d/%d NEEDED)" % [g_skip, votes, needed]
+		_intro_skip_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.36))
 
 
 func show_game_over(winner_team: int, blue: int, coral: int, summary: Dictionary = {}) -> void:
@@ -805,9 +971,20 @@ func show_game_over(winner_team: int, blue: int, coral: int, summary: Dictionary
 	_gameover_title.add_theme_color_override("font_color", GameConfig.get_team_color(winner_team))
 	_gameover_score.text = "FINAL SCORE:  %d  -  %d" % [blue, coral]
 	_populate_postgame_stats(summary)
+	refresh_game_over_controls()
 	_gameover_overlay.visible = true
-	if _rematch_btn != null:
+	if _rematch_btn != null and not _rematch_btn.disabled:
 		_rematch_btn.grab_focus()
+
+
+func refresh_game_over_controls() -> void:
+	var is_guest_online := NetworkManager.is_online and not NetworkManager.is_host
+	if _rematch_btn != null:
+		_rematch_btn.disabled = is_guest_online
+		_rematch_btn.text = "WAITING FOR HOST..." if is_guest_online else "REMATCH!"
+	if _gameover_lobby_btn != null:
+		_gameover_lobby_btn.disabled = is_guest_online
+		_gameover_lobby_btn.text = "HOST RETURNS TO LOBBY" if is_guest_online else "RETURN TO LOBBY"
 
 
 func _populate_postgame_stats(summary: Dictionary) -> void:
@@ -1112,17 +1289,6 @@ func _build_hud() -> void:
 	_shot_phase_lbl.add_theme_color_override("font_outline_color", Color(0.06, 0.12, 0.22, 0.92))
 	_shot_phase_lbl.add_theme_constant_override("outline_size", 4)
 	_shot_meter_holder.add_child(_shot_phase_lbl)
-
-	# DYNAMIC ACTION CALLOUT (One-Timer / Bonk / Pass!)
-	_callout_lbl = UIStyle.make_heading("", 28, Color(1.0, 0.86, 0.24))
-	_callout_lbl.anchor_left = 0.5
-	_callout_lbl.anchor_right = 0.5
-	_callout_lbl.anchor_top = 0.32
-	_callout_lbl.offset_left = -260
-	_callout_lbl.offset_right = 260
-	_callout_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_callout_lbl.visible = false
-	root.add_child(_callout_lbl)
 
 	# HOST GLOBAL PAUSE INDICATOR (shown to online players when host pauses match)
 	_host_paused_badge = PanelContainer.new()

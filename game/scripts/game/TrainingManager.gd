@@ -110,8 +110,6 @@ func start_lesson(idx: int, show_guide: bool = true) -> void:
 
 func reset_current_lesson() -> void:
 	start_lesson(lesson_idx, false)
-	if mc != null:
-		mc.call("_show_callout", "DRILL RESET!", Color(0.32, 0.94, 1.0))
 
 
 func _retry_current_objective(reason_msg: String, keep_progress: bool = true) -> void:
@@ -122,8 +120,6 @@ func _retry_current_objective(reason_msg: String, keep_progress: bool = true) ->
 	SoundSynth.play_sfx("ui_pop", -3.5, 0.72)
 	if guide_ui != null:
 		guide_ui.update_objective_progress(progress_count if keep_progress else 0, target_count, "%s — RESETTING..." % reason_msg)
-	if mc != null:
-		mc.call("_show_callout", "%s — TRY AGAIN!" % reason_msg, Color(1.0, 0.56, 0.24))
 
 
 func _execute_objective_retry() -> void:
@@ -178,8 +174,6 @@ func complete_current_lesson(immediate_advance: bool = false) -> void:
 		guide_ui.update_objective_progress(target_count, target_count, "✓ COMPLETE! ADVANCING...")
 	SoundSynth.play_sfx("crowd_cheer", -3.0, 1.08)
 	SoundSynth.play_sfx("ui_pop", -1.5, 1.32)
-	if mc != null:
-		mc.call("_show_callout", "✓ LESSON COMPLETE: %s!" % str(current_lesson.get("title", "")).to_upper(), Color(0.26, 0.98, 0.70))
 	lesson_completed.emit(track_id, lesson_idx, current_lesson)
 	if immediate_advance:
 		advance_to_next_lesson(true)
